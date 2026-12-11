@@ -24,6 +24,7 @@ export const MANUAL_UNIQUE_NAME_MAP: Record<string, string> = {
 export const IGNORED_BARO_ITEMS: string[] = [
     "dragon mod pack",
     "falcon mod pack",
+    "baro treasure box",
 ];
 
 /**

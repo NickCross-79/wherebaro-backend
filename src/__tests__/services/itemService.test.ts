@@ -55,6 +55,15 @@ jest.mock("../../services/tempModImageService", () => ({
 import { storeTempModImage } from "../../services/tempModImageService";
 const mockStoreTempModImage = storeTempModImage as jest.MockedFunction<typeof storeTempModImage>;
 
+// Mock the Public Export lookup so tests never touch the network. Defaults to
+// "not in the export"; typeForItem keeps its real behaviour.
+jest.mock("../../services/publicExportService", () => ({
+  lookupPublicExportItem: jest.fn().mockResolvedValue(null),
+  typeForItem: jest.requireActual("../../services/publicExportService").typeForItem,
+}));
+import { lookupPublicExportItem } from "../../services/publicExportService";
+const mockLookupExport = lookupPublicExportItem as jest.MockedFunction<typeof lookupPublicExportItem>;
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /**
@@ -198,19 +207,134 @@ describe("itemService", () => {
       expect(result.ignoredItems).toEqual(["Void Surplus", "Dragon Mod Pack"]);
     });
 
-    it("reports unmatched items when not in DB and not in wfcd", async () => {
+    it("adds a new item from the Public Export when @wfcd/items doesn't know it yet", async () => {
+      const insertedId = new ObjectId();
+      const col = mockItemsCollection({
+        findOne: jest.fn().mockResolvedValue(null),
+        insertOne: jest.fn().mockResolvedValue({ insertedId }),
+      });
+      mockUnknownItemsCollection();
+      mockLookupExport.mockResolvedValueOnce({
+        uniqueName: "/Lotus/Types/Items/ShipDecos/Tau/LisetPropBaroKiTeerXenofloraPedestal",
+        name: "Xenoflora Pedestal Decoration",
+        manifest: "ExportResources",
+        imageUrl: "https://content.warframe.com/PublicExport/Lotus/Interface/Icons/Pedestal.png!00_x",
+      });
+
+      const result = await resolveBaroInventory([
+        inventoryEntry({
+          item: "Liset Prop Baro Ki Teer Xenoflora Pedestal",
+          uniqueName: "/Lotus/StoreItems/Types/Items/ShipDecos/Tau/LisetPropBaroKiTeerXenofloraPedestal",
+          ducats: 0,
+          credits: 1000000,
+        }),
+      ]);
+
+      expect(result.inventoryIds).toEqual([insertedId]);
+      expect(result.unmatchedItems).toHaveLength(0);
+      const inserted = col.insertOne.mock.calls[0][0];
+      expect(inserted).toMatchObject({
+        name: "Xenoflora Pedestal Decoration",
+        type: "Decoration",
+        wikiImageLink: "https://content.warframe.com/PublicExport/Lotus/Interface/Icons/Pedestal.png!00_x",
+        cdnImageLink: "https://content.warframe.com/PublicExport/Lotus/Interface/Icons/Pedestal.png!00_x",
+        uniqueName: "/Lotus/Types/Items/ShipDecos/Tau/LisetPropBaroKiTeerXenofloraPedestal",
+        creditPrice: 1000000,
+        ducatPrice: 0,
+      });
+      // Exactly one offering date: this is what makes the app show it as NEW.
+      expect(inserted.offeringDates).toHaveLength(1);
+      expect(inserted.needsMetadata).toBeUndefined();
+    });
+
+    it("does not consult the Public Export when @wfcd/items knows the item", async () => {
       mockItemsCollection({ findOne: jest.fn().mockResolvedValue(null) });
+
+      await resolveBaroInventory([
+        inventoryEntry({ item: "Prisma Grinlok", uniqueName: "/Lotus/Weapons/Tenno/Rifle/PrismaGrinlok" }),
+      ]);
+
+      expect(mockLookupExport).not.toHaveBeenCalled();
+    });
+
+    it("stores an item neither source knows from the Baro listing, flagged for later", async () => {
+      const insertedId = new ObjectId();
+      const col = mockItemsCollection({
+        findOne: jest.fn().mockResolvedValue(null),
+        insertOne: jest.fn().mockResolvedValue({ insertedId }),
+      });
       mockUnknownItemsCollection();
 
       const entry = inventoryEntry({
         item: "Unknown Widget",
-        uniqueName: "/Lotus/Unknown/Widget/NothingMatchesThis",
+        uniqueName: "/Lotus/StoreItems/Types/Items/ShipDecos/NothingMatchesThis",
       });
 
       const result = await resolveBaroInventory([entry]);
 
-      expect(result.unmatchedItems).toContain("Unknown Widget");
-      expect(result.inventoryIds).toHaveLength(0);
+      expect(result.inventoryIds).toEqual([insertedId]);
+      expect(result.unmatchedItems).toHaveLength(0);
+      const inserted = col.insertOne.mock.calls[0][0];
+      expect(inserted).toMatchObject({
+        name: "Unknown Widget",
+        type: "Decoration",
+        uniqueName: "/Lotus/Types/Items/ShipDecos/NothingMatchesThis",
+        needsMetadata: true,
+      });
+      expect(inserted.offeringDates).toHaveLength(1);
+    });
+
+    it("fills in a flagged item's details once the Public Export knows it", async () => {
+      const id = new ObjectId();
+      const col = mockItemsCollection({
+        findOne: jest.fn().mockResolvedValue({
+          _id: id,
+          name: "Liset Prop Baro Ki Teer Xenoflora Pedestal",
+          uniqueName: "/Lotus/Types/Items/ShipDecos/Tau/LisetPropBaroKiTeerXenofloraPedestal",
+          type: "Decoration",
+          needsMetadata: true,
+        }),
+      });
+      mockLookupExport.mockResolvedValueOnce({
+        uniqueName: "/Lotus/Types/Items/ShipDecos/Tau/LisetPropBaroKiTeerXenofloraPedestal",
+        name: "Xenoflora Pedestal Decoration",
+        manifest: "ExportResources",
+        imageUrl: "https://content.warframe.com/PublicExport/x.png",
+      });
+
+      await resolveBaroInventory([
+        inventoryEntry({
+          item: "Liset Prop Baro Ki Teer Xenoflora Pedestal",
+          uniqueName: "/Lotus/StoreItems/Types/Items/ShipDecos/Tau/LisetPropBaroKiTeerXenofloraPedestal",
+        }),
+      ]);
+
+      expect(col.updateOne).toHaveBeenCalledWith(
+        { _id: id },
+        {
+          $set: {
+            name: "Xenoflora Pedestal Decoration",
+            type: "Decoration",
+            wikiImageLink: "https://content.warframe.com/PublicExport/x.png",
+            cdnImageLink: "https://content.warframe.com/PublicExport/x.png",
+          },
+          $unset: { needsMetadata: "" },
+        }
+      );
+      expect(col.insertOne).not.toHaveBeenCalled();
+    });
+
+    it("leaves a complete existing item alone", async () => {
+      const col = mockItemsCollection({
+        findOne: jest.fn().mockResolvedValue({ _id: new ObjectId(), name: "Prisma Grinlok", uniqueName: "/Lotus/Weapons/Tenno/Rifle/PrismaGrinlok" }),
+      });
+
+      await resolveBaroInventory([
+        inventoryEntry({ item: "Prisma Grinlok", uniqueName: "/Lotus/Weapons/Tenno/Rifle/PrismaGrinlok" }),
+      ]);
+
+      expect(mockLookupExport).not.toHaveBeenCalled();
+      expect(col.updateOne).toHaveBeenCalledTimes(1); // offeringDates only
     });
 
     it("logs unknown items to the unknownItems collection", async () => {
@@ -276,9 +400,11 @@ describe("itemService", () => {
         inventoryEntry({ item: "Alien Widget", uniqueName: "/Lotus/X/Y/Z/NoMatchHere" }), // unknown
       ]);
 
-      expect(result.inventoryIds).toHaveLength(2);
+      // The unknown item is still stored (from the Baro listing), so all three
+      // non-ignored items end up in the inventory.
+      expect(result.inventoryIds).toHaveLength(3);
       expect(result.ignoredItems).toContain("Void Surplus");
-      expect(result.unmatchedItems).toContain("Alien Widget");
+      expect(result.unmatchedItems).toHaveLength(0);
     });
 
     // ── Mod image generation (new Baro mod items) ──────────────────────────

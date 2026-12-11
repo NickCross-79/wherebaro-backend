@@ -10,8 +10,10 @@ import {
     getWfcdItems,
     buildWfcdNameMaps,
     findWfcdMatch,
+    normalizeItemType,
 } from "../utils/wfcdItems";
 import { storeTempModImage, MOD_IMAGE_SENTINEL } from "./tempModImageService";
+import { lookupPublicExportItem, typeForItem } from "./publicExportService";
 import { generateModImage } from "./modGeneratorLoader";
 
 // ─── DB Lookup ───────────────────────────────────────────────────────────────
@@ -52,6 +54,7 @@ async function resolveOrInsertItem(
             console.log(`[Item Service] Matched "${entry.item}" by name, backfilled uniqueName: ${entry.uniqueName}`);
         }
         await collections.items.updateOne({ _id: nameMatch._id }, update);
+        await enrichPlaceholderItem(nameMatch);
         return nameMatch._id;
     }
 
@@ -64,6 +67,7 @@ async function resolveOrInsertItem(
             { _id: existingItem._id },
             { $addToSet: { offeringDates: today } }
         );
+        await enrichPlaceholderItem(existingItem);
         return existingItem._id;
     }
 
@@ -121,10 +125,90 @@ async function resolveOrInsertItem(
         return result.insertedId;
     }
 
-    // Unresolved — log for manual review
-    console.warn(`[Item Service] Unknown item: "${entry.item}" (${entry.uniqueName})`);
+    // @wfcd/items lags the game by days, and the items Baro brings for the first
+    // time are the ones most likely to be missing from it. DE's own Public Export
+    // has them as soon as they are live.
+    const exportItem = await lookupPublicExportItem(entry.uniqueName);
+    if (exportItem) {
+        const newItem = new Item(
+            exportItem.name,
+            exportItem.imageUrl,
+            exportItem.imageUrl,
+            "",
+            entry.credits ?? 0,
+            entry.ducats ?? 0,
+            typeForItem(exportItem.uniqueName, exportItem.manifest),
+            [today],
+            [],
+            [],
+            exportItem.uniqueName,
+            [],
+            0
+        );
+        const result = await collections.items.insertOne(newItem as any, { writeConcern: { w: "majority" } });
+        console.log(`[Item Service] Inserted new item from the Public Export: "${exportItem.name}" (${exportItem.uniqueName})`);
+        return result.insertedId;
+    }
+
+    // Neither source knows it yet. Store it from Baro's own listing anyway, so it
+    // still shows in the inventory and can be marked new, wishlisted and
+    // reviewed. needsMetadata makes a later visit fill in the proper details.
+    console.warn(`[Item Service] Unknown item: "${entry.item}" (${entry.uniqueName}) — storing it from the Baro listing`);
     await logUnknownItem(entry, isNewItem);
-    return null;
+
+    const uniqueName = normalizeItemType(entry.uniqueName);
+    const placeholder = {
+        ...new Item(
+            entry.item,
+            "",
+            "",
+            "",
+            entry.credits ?? 0,
+            entry.ducats ?? 0,
+            typeForItem(uniqueName),
+            [today],
+            [],
+            [],
+            uniqueName,
+            [],
+            0
+        ),
+        needsMetadata: true,
+    };
+    const result = await collections.items.insertOne(placeholder as any, { writeConcern: { w: "majority" } });
+    return result.insertedId;
+}
+
+/**
+ * Fills in the real name, type and image of an item that was stored from the
+ * Baro listing alone (needsMetadata), once @wfcd/items or the Public Export
+ * knows it. Best-effort: leaves the item untouched if neither does yet.
+ */
+async function enrichPlaceholderItem(dbItem: any): Promise<void> {
+    if (!dbItem?.needsMetadata || !dbItem.uniqueName || !collections.items) return;
+
+    const wfcdItem = lookupWfcdItem(dbItem.uniqueName);
+    const exportItem = wfcdItem ? null : await lookupPublicExportItem(dbItem.uniqueName);
+    if (!wfcdItem && !exportItem) return;
+
+    const fields = wfcdItem
+        ? {
+            name: wfcdItem.name,
+            type: wfcdItem.type || wfcdItem.category || dbItem.type,
+            cdnImageLink: wfcdItem.imageName ?? "",
+        }
+        : {
+            name: exportItem!.name,
+            type: typeForItem(exportItem!.uniqueName, exportItem!.manifest),
+            wikiImageLink: exportItem!.imageUrl,
+            cdnImageLink: exportItem!.imageUrl,
+        };
+
+    await collections.items.updateOne(
+        { _id: dbItem._id },
+        { $set: fields, $unset: { needsMetadata: "" } }
+    );
+    console.log(`[Item Service] Filled in details for "${dbItem.name}" → "${fields.name}"`);
 }
 
 /**
