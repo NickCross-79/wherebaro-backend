@@ -28,6 +28,18 @@ export const WIKI_IMAGE_FIXES: Record<string, string> = {
 };
 
 /**
+ * Visits of items the wiki lists no dates for, by lowercase name. The weekly sync
+ * of 2026-12-26 erased these from the database; this puts them back.
+ */
+export const DATES_MISSING_FROM_WIKI: Record<string, string[]> = {
+    "fae path ephemera": ["2026-12-25"],
+    "sands of inaros blueprint": [
+        "2026-10-16", "2026-10-23", "2026-10-30", "2026-11-06",
+        "2026-11-13", "2026-11-27", "2026-12-11", "2026-12-25",
+    ],
+};
+
+/**
  * Items to ignore during Baro inventory processing.
  * These won't be added to the current inventory or the items DB.
  * Matched against the Baro API `item` field (case-insensitive).

@@ -346,18 +346,21 @@ describe("syncService", () => {
     // ── offering dates ───────────────────────────────────────────────────────
 
     describe("offering dates", () => {
-        const now = new Date("2026-12-26T16:00:00Z"); // Baro is here, sync is running
-
         it("keeps the current visit when the wiki hasn't listed it yet", () => {
-            expect(mergeOfferingDates(["2025-01-10"], ["2025-01-10", "2026-12-25"], now)).toEqual(["2025-01-10", "2026-12-25"]);
+            expect(mergeOfferingDates(["2025-01-10"], ["2025-01-10", "2026-12-25"])).toEqual(["2025-01-10", "2026-12-25"]);
+        });
+
+        it("keeps every visit of an item the wiki lists no dates for", () => {
+            const dates = ["2026-10-16", "2026-11-27", "2026-12-25"];
+            expect(mergeOfferingDates([], dates)).toEqual(dates);
         });
 
         it("doesn't count one visit twice when the wiki dates it a day apart", () => {
-            expect(mergeOfferingDates(["2026-12-26"], ["2026-12-25"], now)).toEqual(["2026-12-26"]);
+            expect(mergeOfferingDates(["2026-12-26"], ["2026-12-25"])).toEqual(["2026-12-26"]);
         });
 
         it("still lets the wiki correct older dates", () => {
-            expect(mergeOfferingDates(["2025-01-10"], ["2025-01-10", "2026-10-16"], now)).toEqual(["2025-01-10"]);
+            expect(mergeOfferingDates(["2025-01-10", "2026-11-06"], ["2025-01-10", "2026-10-16"])).toEqual(["2025-01-10", "2026-11-06"]);
         });
 
         it("never replaces stored details with a blank from the wiki", () => {
