@@ -2,7 +2,7 @@
  * Tests for syncService
  */
 import { ObjectId } from "mongodb";
-import { getChangedFields, syncItems } from "../../services/syncService";
+import { getChangedFields, mergeOfferingDates, syncItems } from "../../services/syncService";
 import Item from "../../models/Item";
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
@@ -12,7 +12,19 @@ jest.mock("../../db/database.service", () => ({
     collections: {},
 }));
 
+jest.mock("@wfcd/items", () =>
+    jest.fn().mockImplementation(() => [
+        { name: "Xenoflora Pedestal Decoration", uniqueName: "/Lotus/Types/Items/ShipDecos/Pedestal" },
+        { name: "Blueprint", uniqueName: "/Lotus/A" },
+        { name: "Blueprint", uniqueName: "/Lotus/B" },
+    ])
+);
+
 import { collections } from "../../db/database.service";
+
+/** `find()` for the looser name match: the names stored in the database. */
+const findNames = (docs: any[] = []) =>
+    jest.fn().mockReturnValue({ project: () => ({ toArray: async () => docs }) });
 
 const mockCollections = collections as Record<string, any>;
 
@@ -224,6 +236,7 @@ describe("syncService", () => {
             const mockInsertOne = jest.fn().mockResolvedValue({ insertedId: new ObjectId() });
 
             mockCollections.items = {
+                find: findNames(),
                 findOne: jest.fn().mockResolvedValue(null),
                 updateOne: jest.fn(),
                 insertOne: mockInsertOne,
@@ -270,6 +283,7 @@ describe("syncService", () => {
                 .mockResolvedValueOnce(null);
 
             mockCollections.items = {
+                find: findNames(),
                 findOne: findOneMock,
                 updateOne: jest.fn().mockResolvedValue({ modifiedCount: 0 }),
                 insertOne: jest.fn().mockResolvedValue({ insertedId: new ObjectId() }),
@@ -286,6 +300,69 @@ describe("syncService", () => {
             expect(result.matchedItems).toBe(1);
             expect(result.updatedItems).toBe(0);
             expect(result.newItems).toBe(1);
+        });
+
+        /** A tiny in-memory items collection, so matching runs for real. */
+        const store = (docs: any[]) => {
+            mockCollections.items = {
+                find: findNames(docs),
+                findOne: jest.fn(async (q: any) =>
+                    docs.find((d) =>
+                        q._id ? d._id === q._id
+                            : q.name ? q.name.$regex.test(d.name)
+                                : q.uniqueName.$in.includes(d.uniqueName)) ?? null),
+                updateOne: jest.fn(),
+                insertOne: jest.fn(),
+            };
+        };
+        const wiki = (name: string) => new Item(name, "img.png", "", "/link", 1, 1, "Cosmetic", ["2024-01-10"], [], []);
+
+        it.each([
+            ["the side written differently", "Left Prisma Latron Shoulder Plate", { name: "Prisma Latron Shoulder Plate (Left)" }],
+            ["a curly apostrophe", "Ki'Teer Drone", { name: "Ki’Teer Drone" }],
+            ["an internal name from Baro's listing", "Xenoflora Pedestal Decoration", {
+                name: "Liset Prop Pedestal", uniqueName: "/Lotus/Types/Items/ShipDecos/Pedestal",
+            }],
+        ])("updates the stored item instead of adding a copy: %s", async (_case, wikiName, stored) => {
+            const _id = new ObjectId();
+            store([{ _id, ...stored }]);
+
+            const result = await syncItems([wiki(wikiName)]);
+
+            expect(result.newItems).toBe(0);
+            expect(mockCollections.items.insertOne).not.toHaveBeenCalled();
+            expect(mockCollections.items.updateOne.mock.calls[0][0]).toEqual({ _id });
+        });
+
+        it("does not take over an item the wiki lists under its own name", async () => {
+            store([{ _id: new ObjectId(), name: "Other Item", uniqueName: "/Lotus/Types/Items/ShipDecos/Pedestal" }]);
+
+            const result = await syncItems([wiki("Other Item"), wiki("Xenoflora Pedestal Decoration")]);
+
+            expect(result.newItems).toBe(1);
+        });
+    });
+
+    // ── offering dates ───────────────────────────────────────────────────────
+
+    describe("offering dates", () => {
+        const now = new Date("2026-12-26T16:00:00Z"); // Baro is here, sync is running
+
+        it("keeps the current visit when the wiki hasn't listed it yet", () => {
+            expect(mergeOfferingDates(["2025-01-10"], ["2025-01-10", "2026-12-25"], now)).toEqual(["2025-01-10", "2026-12-25"]);
+        });
+
+        it("doesn't count one visit twice when the wiki dates it a day apart", () => {
+            expect(mergeOfferingDates(["2026-12-26"], ["2026-12-25"], now)).toEqual(["2026-12-26"]);
+        });
+
+        it("still lets the wiki correct older dates", () => {
+            expect(mergeOfferingDates(["2025-01-10"], ["2025-01-10", "2026-10-16"], now)).toEqual(["2025-01-10"]);
+        });
+
+        it("never replaces stored details with a blank from the wiki", () => {
+            const base = { name: "A", link: "/a", creditPrice: 1, ducatPrice: 1, type: "Mod", offeringDates: [] };
+            expect(getChangedFields({ ...base, wikiImageLink: "" }, { ...base, wikiImageLink: "stored.png" })).toBeNull();
         });
     });
 });

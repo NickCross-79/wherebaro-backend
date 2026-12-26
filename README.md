@@ -338,14 +338,15 @@ export async function myAdminHttp(request: HttpRequest, context: InvocationConte
 
 ## Scheduled Jobs
 
-The backend runs four CRON-triggered jobs aligned to Baro Ki'Teer's biweekly visit schedule. All times are UTC (EST + 5).
+The backend runs five CRON-triggered jobs, four of them aligned to Baro Ki'Teer's biweekly visit schedule. All times are UTC. Baro arrives and leaves at 9:00 AM US Eastern, which is 13:00 UTC in summer and 14:00 UTC in winter.
 
-| Job | CRON (UTC) | EST Equivalent | What it does |
-|---|---|---|---|
-| **baroVisitUpdate** | `10 0 14 * * Fri` | Fri 9:00:10 AM | Fetches Baro data from warframestat.us, resolves inventory items, updates `current` document |
-| **baroArrivalNotification** | `0 0 14 * * Fri` | Fri 9:00 AM | Checks if Baro arrived → sends arrival notification + wishlist match notifications |
-| **baroDepartingSoonNotification** | `0 0 11 * * Sun` | Sun 6:00 AM | Checks if Baro is leaving within ~3 hours → sends departing-soon reminder |
-| **baroDepartureNotification** | `10 0 13-15 * * Sun` | Sun 8:00:10, 9:00:10 and 10:00:10 AM | Checks if Baro departed → clears votes, sends the departure notification once per visit, then updates `current`. Runs three times because he leaves at 13:00 UTC in summer and 14:00 UTC in winter |
+| Job | CRON (UTC) | What it does |
+|---|---|---|
+| **baroArrival** | `0 2 13 * * Fri` | Resolves Baro's inventory, updates `current`, sends the arrival and wishlist notifications |
+| **baroReconcile** | `0 5 * * * Fri,Sat,Sun` | Hourly safety net: repairs `current` if it disagrees with reality and sends an arrival notification that was missed |
+| **baroDepartingSoon** | `0 0 10 * * Sun` | Sends the departing-soon reminder with the hours left |
+| **baroDeparture** | `10 0 13-15 * * Sun` | Checks if Baro departed → clears votes, sends the departure notification once per visit, then updates `current` |
+| **syncItemsWeekly** | `0 0 16 * * Sat` | Syncs item data from the wiki. Runs during Baro's visit so new items get their wiki image while he is here |
 
 ### Notification Types
 

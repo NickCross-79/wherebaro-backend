@@ -17,6 +17,17 @@ export const MANUAL_UNIQUE_NAME_MAP: Record<string, string> = {
 };
 
 /**
+ * Image files the wiki's Baro data names wrongly, mapped to the file that exists.
+ * These items have no image in @wfcd/items either, so they showed no picture.
+ */
+export const WIKI_IMAGE_FIXES: Record<string, string> = {
+    "CreditBooster.png": "3DayCreditBooster.png",
+    "ResourceBooster.png": "3DayResourceBooster.png",
+    "AffinityBooster.png": "3DayAffinityBooster.png",
+    "ModDropChanceBooster.png": "3DayModDropChanceBooster.png",
+};
+
+/**
  * Items to ignore during Baro inventory processing.
  * These won't be added to the current inventory or the items DB.
  * Matched against the Baro API `item` field (case-insensitive).

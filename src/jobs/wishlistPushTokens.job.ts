@@ -4,6 +4,7 @@ import { addWishlistPushToken, removeWishlistPushToken, bulkSyncWishlistPushToke
 export interface WishlistPushTokenPayload {
     item_oid: string;
     pushToken?: string;
+    uid?: string;
 }
 
 export interface BulkWishlistSyncPayload {
@@ -14,12 +15,12 @@ export interface BulkWishlistSyncPayload {
 
 export async function addWishlistPushTokenJob(payload: WishlistPushTokenPayload): Promise<boolean> {
     const itemId = new ObjectId(payload.item_oid);
-    return addWishlistPushToken(itemId, payload.pushToken);
+    return addWishlistPushToken(itemId, payload.pushToken, payload.uid);
 }
 
 export async function removeWishlistPushTokenJob(payload: WishlistPushTokenPayload): Promise<boolean> {
     const itemId = new ObjectId(payload.item_oid);
-    return removeWishlistPushToken(itemId, payload.pushToken);
+    return removeWishlistPushToken(itemId, payload.pushToken, payload.uid);
 }
 
 export async function bulkSyncWishlistPushTokenJob(payload: BulkWishlistSyncPayload): Promise<number> {

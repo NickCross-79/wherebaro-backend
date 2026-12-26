@@ -1,7 +1,7 @@
 import { collections, connectToDatabase } from "../db/database.service";
 import { ObjectId } from "mongodb";
 import Item from "../models/Item";
-import { isIgnoredBaroItem } from "../utils/itemMappings";
+import { MANUAL_UNIQUE_NAME_MAP, isIgnoredBaroItem } from "../utils/itemMappings";
 import { BaroApiInventoryItem } from "./baroApiService";
 import {
     WfcdItem,
@@ -10,28 +10,46 @@ import {
     getWfcdItems,
     buildWfcdNameMaps,
     findWfcdMatch,
-    normalizeItemType,
+    isSharedWfcdName,
+    uniqueNameForWfcdName,
 } from "../utils/wfcdItems";
 import { storeTempModImage, MOD_IMAGE_SENTINEL } from "./tempModImageService";
 import { lookupPublicExportItem, typeForItem } from "./publicExportService";
+import {
+    canonicalUniqueName,
+    findItemBySimilarName,
+    findItemByUniqueName,
+    uniqueNameForms,
+} from "./itemIdentityService";
 import { generateModImage } from "./modGeneratorLoader";
-
-// ─── DB Lookup ───────────────────────────────────────────────────────────────
-
-/**
- * Finds an existing DB item by exact uniqueName key match.
- */
-async function findItemByKey(key: string) {
-    return collections.items!.findOne({
-        uniqueName: `/Lotus/${key}`,
-    });
-}
 
 // ─── Item Resolution ─────────────────────────────────────────────────────────
 
+/** Adds today's visit to an item that is already stored. */
+async function recordOffering(dbItem: any, entry: BaroApiInventoryItem, today: string): Promise<ObjectId> {
+    const update: any = { $addToSet: { offeringDates: today } };
+    if (!dbItem.uniqueName && entry.uniqueName) {
+        update.$set = { uniqueName: canonicalUniqueName(entry.uniqueName) };
+        console.log(`[Item Service] Matched "${entry.item}" by name, backfilled its uniqueName`);
+    }
+    await collections.items!.updateOne({ _id: dbItem._id }, update);
+    await enrichPlaceholderItem(dbItem);
+    return dbItem._id;
+}
+
+/**
+ * The name to store for a @wfcd/items entry. Some entries are only called
+ * "Blueprint" or similar, shared by many items, which identifies nothing: keep
+ * the name from Baro's listing for those.
+ */
+function wfcdDisplayName(wfcdItem: WfcdItem, listingName: string): string {
+    return isSharedWfcdName(wfcdItem.name) ? listingName || wfcdItem.name : wfcdItem.name;
+}
+
 /**
  * Resolves a Baro API inventory item to an existing DB item, or creates a new one.
- * Uses name matching first, falling back to uniqueName suffix, then @wfcd/items for metadata.
+ * Matches by name, then uniqueName, then a looser name comparison, before
+ * creating anything from @wfcd/items, the Public Export or Baro's own listing.
  * @param isNewItem - true when this item was not in the DB before this Baro visit;
  *                    triggers mod image generation for newly introduced mods.
  */
@@ -44,36 +62,19 @@ async function resolveOrInsertItem(
         throw new Error("Items collection not initialized");
     }
 
-    // Primary: match by name
-    const nameMatch = await collections.items.findOne({ name: entry.item });
-
-    if (nameMatch) {
-        const update: any = { $addToSet: { offeringDates: today } };
-        if (!nameMatch.uniqueName) {
-            update.$set = { uniqueName: entry.uniqueName };
-            console.log(`[Item Service] Matched "${entry.item}" by name, backfilled uniqueName: ${entry.uniqueName}`);
-        }
-        await collections.items.updateOne({ _id: nameMatch._id }, update);
-        await enrichPlaceholderItem(nameMatch);
-        return nameMatch._id;
-    }
-
-    // Fallback: match by uniqueName key
-    const key = getUniqueNameKey(entry.uniqueName);
-    const existingItem = await findItemByKey(key);
-
-    if (existingItem) {
-        await collections.items.updateOne(
-            { _id: existingItem._id },
-            { $addToSet: { offeringDates: today } }
-        );
-        await enrichPlaceholderItem(existingItem);
-        return existingItem._id;
-    }
+    const existing =
+        (await collections.items.findOne({ name: entry.item })) ??
+        (await findItemByUniqueName(entry.uniqueName)) ??
+        (await findItemBySimilarName(entry.item));
+    if (existing) return recordOffering(existing, entry, today);
 
     // Look up in @wfcd/items for metadata
     const wfcdItem = lookupWfcdItem(entry.uniqueName);
     if (wfcdItem) {
+        const name = wfcdDisplayName(wfcdItem, entry.item);
+        const known = await findItemBySimilarName(name);
+        if (known) return recordOffering(known, entry, today);
+
         // If this is the new Baro mod item and the wiki won't have an image yet,
         // generate one locally and store it on the `current` document. The item's
         // image field is set to a sentinel so fetchCurrent can substitute the
@@ -83,7 +84,7 @@ async function resolveOrInsertItem(
         const cdnImageLink = wfcdItem.imageName ?? "";
 
         const newItem = new Item(
-            wfcdItem.name,
+            name,
             wikiImageLink,
             cdnImageLink,
             "",
@@ -130,6 +131,11 @@ async function resolveOrInsertItem(
     // has them as soon as they are live.
     const exportItem = await lookupPublicExportItem(entry.uniqueName);
     if (exportItem) {
+        // The wiki may already have added it under this name, while Baro's
+        // listing still shows an internal one.
+        const known = await findItemBySimilarName(exportItem.name);
+        if (known) return recordOffering(known, entry, today);
+
         const newItem = new Item(
             exportItem.name,
             exportItem.imageUrl,
@@ -156,7 +162,7 @@ async function resolveOrInsertItem(
     console.warn(`[Item Service] Unknown item: "${entry.item}" (${entry.uniqueName}) — storing it from the Baro listing`);
     await logUnknownItem(entry, isNewItem);
 
-    const uniqueName = normalizeItemType(entry.uniqueName);
+    const uniqueName = canonicalUniqueName(entry.uniqueName);
     const placeholder = {
         ...new Item(
             entry.item,
@@ -193,7 +199,7 @@ async function enrichPlaceholderItem(dbItem: any): Promise<void> {
 
     const fields = wfcdItem
         ? {
-            name: wfcdItem.name,
+            name: wfcdDisplayName(wfcdItem, dbItem.name),
             type: wfcdItem.type || wfcdItem.category || dbItem.type,
             cdnImageLink: wfcdItem.imageName ?? "",
         }
@@ -246,7 +252,7 @@ async function identifyNewItems(
     const candidates = nonIgnored.filter((e) => !foundNames.has(e.item));
 
     if (candidates.length > 0) {
-        const uniqueNames = candidates.map((e) => `/Lotus/${getUniqueNameKey(e.uniqueName)}`);
+        const uniqueNames = candidates.flatMap((e) => uniqueNameForms(e.uniqueName));
         const existingByUniqueName = await collections.items
             .find({ uniqueName: { $in: uniqueNames } })
             .project({ uniqueName: 1 })
@@ -404,7 +410,9 @@ export async function backfillItemData(): Promise<{
     console.log(`[Backfill] Loaded ${wfcdByExactName.size} items from @wfcd/items library`);
 
     // Fetch all items — cdnImageLink is always refreshed; uniqueName is only filled when missing
-    const itemsToUpdate = await collections.items.find({}).toArray();
+    const itemsToUpdate = await collections.items
+        .find({}, { projection: { name: 1, uniqueName: 1 } })
+        .toArray();
 
     console.log(`[Backfill] Found ${itemsToUpdate.length} items to process`);
 
@@ -423,10 +431,15 @@ export async function backfillItemData(): Promise<{
 
         if (wfcdMatch) {
             const update: Record<string, any> = {};
+            // findWfcdMatch also accepts loose matches. Those are good enough for a
+            // picture, but a wrong uniqueName makes Baro's next listing look like
+            // a different item, which stores it twice.
             if (!(dbItem as any).uniqueName) {
-                update.uniqueName = wfcdMatch.uniqueName;
+                const uniqueName = uniqueNameForWfcdName(itemName) ?? MANUAL_UNIQUE_NAME_MAP[itemName.toLowerCase()];
+                if (uniqueName) update.uniqueName = uniqueName;
             }
-            update.cdnImageLink = wfcdMatch.imageName ?? "";
+            // No image in @wfcd/items must not erase one found elsewhere
+            if (wfcdMatch.imageName) update.cdnImageLink = wfcdMatch.imageName;
             if (Object.keys(update).length > 0) {
                 await collections.items.updateOne({ _id: dbItem._id }, { $set: update });
             }

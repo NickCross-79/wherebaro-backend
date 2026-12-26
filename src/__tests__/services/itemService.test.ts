@@ -2,7 +2,7 @@
  * Tests for itemService
  */
 import { ObjectId } from "mongodb";
-import { fetchAllItems, resolveBaroInventory } from "../../services/itemService";
+import { backfillItemData, fetchAllItems, resolveBaroInventory } from "../../services/itemService";
 import { BaroApiInventoryItem } from "../../services/baroApiService";
 import Item from "../../models/Item";
 
@@ -17,6 +17,7 @@ import { collections } from "../../db/database.service";
 const mockCollections = collections as Record<string, any>;
 
 jest.mock("../../utils/itemMappings", () => ({
+  MANUAL_UNIQUE_NAME_MAP: {},
   isIgnoredBaroItem: jest.fn((name: string) =>
     ["void surplus", "dragon mod pack"].includes(name.toLowerCase())
   ),
@@ -39,6 +40,8 @@ jest.mock("@wfcd/items", () => {
       type: "Primary",
       category: "Weapons",
     },
+    { name: "Blueprint", uniqueName: "/Lotus/Types/Keys/MummyQuestKeyBlueprint", type: "Key" },
+    { name: "Blueprint", uniqueName: "/Lotus/Types/Keys/OtherBlueprint", type: "Key" },
   ]);
 });
 
@@ -161,7 +164,7 @@ describe("itemService", () => {
       const col = mockItemsCollection(
         {
           findOne: jest.fn().mockImplementation((query: any) => {
-            if (query?.uniqueName === existingUniqueName) {
+            if (query?.uniqueName?.$in?.includes(existingUniqueName)) {
               return Promise.resolve({ _id: existingId, uniqueName: existingUniqueName });
             }
             return Promise.resolve(null);
@@ -179,6 +182,87 @@ describe("itemService", () => {
         { _id: existingId },
         { $addToSet: { offeringDates: expect.any(String) } }
       );
+    });
+
+    // The app marks an item NEW when it has one offering date, and a new record
+    // starts with one, so every case here used to bring back a false NEW tag.
+    describe("recognising an item that is already stored", () => {
+      const store = (doc: any) =>
+        mockItemsCollection({
+          findOne: jest.fn(async (q: any) => {
+            if (q._id) return q._id === doc._id ? doc : null;
+            if (q.name) return q.name === doc.name ? doc : null;
+            return q.uniqueName.$in.includes(doc.uniqueName) ? doc : null;
+          }),
+        }, [doc]);
+
+      it.each([
+        ["different capitals", "Masker's Theodolite CrewSuit", "Masker's Theodolite Crewsuit"],
+        ["a curly apostrophe", "Ki’Teer Drone", "Ki'Teer Drone"],
+        ["the side written differently", "Prisma Latron Shoulder Plate (Left)", "Left Prisma Latron Shoulder Plate"],
+      ])("matches the name with %s", async (_case, stored, listed) => {
+        const _id = new ObjectId();
+        const col = store({ _id, name: stored, uniqueName: "/Lotus/Misspelled" });
+
+        const result = await resolveBaroInventory([inventoryEntry({ item: listed, uniqueName: "/Lotus/StoreItems/Types/X" })]);
+
+        expect(result.inventoryIds).toEqual([_id]);
+        expect(col.insertOne).not.toHaveBeenCalled();
+        expect(col.updateOne).toHaveBeenCalledWith({ _id }, { $addToSet: { offeringDates: expect.any(String) } });
+      });
+
+      it("matches a uniqueName stored with the store prefix", async () => {
+        const _id = new ObjectId();
+        const col = store({ _id, name: "Old Name", uniqueName: "/Lotus/StoreItems/Types/Thing" });
+
+        const result = await resolveBaroInventory([inventoryEntry({ item: "New Name", uniqueName: "/Lotus/Types/Thing" })]);
+
+        expect(result.inventoryIds).toEqual([_id]);
+        expect(col.insertOne).not.toHaveBeenCalled();
+      });
+
+      it("matches the item's proper name when Baro's listing shows an internal one", async () => {
+        const _id = new ObjectId();
+        const col = store({ _id, name: "Xenoflora Pedestal Decoration", uniqueName: "/Lotus/Wrong" });
+        mockLookupExport.mockResolvedValueOnce({
+          uniqueName: "/Lotus/Types/Pedestal", name: "Xenoflora Pedestal Decoration", manifest: "ExportResources", imageUrl: "",
+        });
+
+        const result = await resolveBaroInventory([
+          inventoryEntry({ item: "Liset Prop Pedestal", uniqueName: "/Lotus/StoreItems/Types/Pedestal" }),
+        ]);
+
+        expect(result.inventoryIds).toEqual([_id]);
+        expect(col.insertOne).not.toHaveBeenCalled();
+      });
+
+      it("fills in a missing uniqueName in the form later lookups search for", async () => {
+        const _id = new ObjectId();
+        const col = store({ _id, name: "Ki'Teer Drone" });
+
+        await resolveBaroInventory([inventoryEntry({ item: "Ki'Teer Drone", uniqueName: "/Lotus/StoreItems/Types/Drone" })]);
+
+        expect(col.updateOne).toHaveBeenCalledWith({ _id }, expect.objectContaining({ $set: { uniqueName: "/Lotus/Types/Drone" } }));
+      });
+
+      it("does not mistake one side of a pair for the other", async () => {
+        const col = store({ _id: new ObjectId(), name: "Left Eos Prime Spurs", uniqueName: "/Lotus/L" });
+        mockUnknownItemsCollection();
+
+        await resolveBaroInventory([inventoryEntry({ item: "Right Eos Prime Spurs", uniqueName: "/Lotus/R" })]);
+
+        expect(col.insertOne).toHaveBeenCalled();
+      });
+
+      it("stores Baro's own name when @wfcd/items only says \"Blueprint\"", async () => {
+        const col = mockItemsCollection();
+
+        await resolveBaroInventory([
+          inventoryEntry({ item: "Mummy Quest Key Blueprint", uniqueName: "/Lotus/StoreItems/Types/Keys/MummyQuestKeyBlueprint" }),
+        ]);
+
+        expect(col.insertOne.mock.calls[0][0].name).toBe("Mummy Quest Key Blueprint");
+      });
     });
 
     it("creates new item when not found in DB but matched via wfcd", async () => {
@@ -383,7 +467,7 @@ describe("itemService", () => {
           findOne: jest.fn().mockImplementation((query: any) => {
             // Return the existing Archwing mod for uniqueName key lookups;
             // everything else (Grinlok, unknown, name-based fallbacks) → null.
-            if (query?.uniqueName === "/Lotus/Upgrades/Mods/Archwing/Rifle/Expert/ArchwingRifleAmmoMaxModExpert") {
+            if (query?.uniqueName?.$in?.includes("/Lotus/Upgrades/Mods/Archwing/Rifle/Expert/ArchwingRifleAmmoMaxModExpert")) {
               return Promise.resolve({ _id: existingId });
             }
             return Promise.resolve(null);
@@ -533,6 +617,21 @@ describe("itemService", () => {
         expect(mockGenerate).not.toHaveBeenCalled();
         expect(mockStoreTempModImage).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe("backfillItemData", () => {
+    it("only fills in a uniqueName it is sure of, and never blanks a picture", async () => {
+      const loose = { _id: new ObjectId(), name: "Sands of Inaros Blueprint" }; // contains "Blueprint"
+      const shared = { _id: new ObjectId(), name: "Blueprint", cdnImageLink: "kept.png" };
+      const col = mockItemsCollection({}, [loose, shared]);
+
+      await backfillItemData();
+
+      for (const [, update] of col.updateOne.mock.calls) {
+        expect(update.$set).not.toHaveProperty("uniqueName");
+        expect(update.$set).not.toHaveProperty("cdnImageLink", "");
+      }
     });
   });
 });

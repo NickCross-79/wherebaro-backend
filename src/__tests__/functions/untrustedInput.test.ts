@@ -55,15 +55,15 @@ const endpoints: [string, (r: HttpRequest, c: InvocationContext) => Promise<any>
   ["deleteReview", deleteReview, { review_id: ID, uid: "u" }],
   ["updateReview", updateReview, { review_id: ID, ...review }],
   ["postReview", postReview, { item_oid: ID, user: "me", ...review }],
-  ["reportReview", reportReview, { review_id: ID }],
+  ["reportReview", reportReview, { review_id: ID, uid: "u" }],
   ["likeItem", likeItem, { item_oid: ID, uid: "u" }],
   ["unlikeItem", unlikeItem, { item_oid: ID, uid: "u" }],
   ["voteItem", voteItem, { item_oid: ID, uid: "u", voteType: "buy" }],
   ["removeVote", removeVote, { item_oid: ID, uid: "u" }],
   ["registerPushToken", registerPushToken, { token: TOKEN, deviceId: "d" }],
   ["removePushToken", removePushToken, { token: TOKEN }],
-  ["addWishlistPushToken", addWishlistPushToken, { item_oid: ID, pushToken: TOKEN }],
-  ["removeWishlistPushToken", removeWishlistPushToken, { item_oid: ID, pushToken: TOKEN }],
+  ["addWishlistPushToken", addWishlistPushToken, { item_oid: ID, pushToken: TOKEN, uid: "u" }],
+  ["removeWishlistPushToken", removeWishlistPushToken, { item_oid: ID, pushToken: TOKEN, uid: "u" }],
   ["bulkSyncWishlistPushToken", bulkSyncWishlistPushToken, { item_oids: [ID], pushToken: TOKEN, action: "remove" }],
 ];
 

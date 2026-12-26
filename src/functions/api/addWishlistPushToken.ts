@@ -10,14 +10,14 @@ export async function addWishlistPushToken(request: HttpRequest, context: Invoca
         const body = await request.text();
         const payload: WishlistPushTokenPayload = JSON.parse(body);
 
-        if (!isObjectIdString(payload.item_oid) || !isOptionalString(payload.pushToken)) {
+        if (!isObjectIdString(payload.item_oid) || !isOptionalString(payload.pushToken) || !isOptionalString(payload.uid)) {
             return {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
                     "Access-Control-Allow-Origin": "*"
                 },
-                body: JSON.stringify({ error: "Missing or invalid fields: item_oid, pushToken" })
+                body: JSON.stringify({ error: "Missing or invalid fields: item_oid, pushToken, uid" })
             };
         }
 

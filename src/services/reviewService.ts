@@ -66,7 +66,7 @@ export async function getReviewsForItem(itemId: ObjectId): Promise<Review[]> {
     }
 
     // Get the item to retrieve its reviews array
-    const item = await collections.items.findOne({ _id: itemId });
+    const item = await collections.items.findOne({ _id: itemId }, { projection: { reviews: 1 } });
 
     if (!item) {
         throw new Error("Item not found");
@@ -237,6 +237,7 @@ export async function deleteReview(reviewId: ObjectId, uid: string): Promise<boo
         { $pull: { reviews: reviewId.toString() } } as any
     );
 
+    await clearReports(reviewId);
     console.log(`Deleted review ${reviewId} from item ${review.item_oid}`);
 
     return true;
@@ -328,6 +329,7 @@ export async function approveReview(reviewId: ObjectId): Promise<boolean> {
         return false;
     }
 
+    await clearReports(reviewId);
     console.log(`Review ${reviewId} approved (report count cleared)`);
     return true;
 }
@@ -363,16 +365,27 @@ export async function adminDeleteReview(reviewId: ObjectId): Promise<boolean> {
         { $pull: { reviews: reviewId.toString() } } as any
     );
 
+    await clearReports(reviewId);
     console.log(`Admin deleted review ${reviewId} from item ${review.item_oid}`);
     return true;
 }
 
+/** Stands in for the reporter when an older app version sends no uid. */
+const UNKNOWN_REPORTER = "unknown";
+
+/** Forgets who reported a review, once a moderator has dealt with it. */
+async function clearReports(reviewId: ObjectId): Promise<void> {
+    await collections.reviewReports?.deleteMany({ review_oid: reviewId });
+}
+
 /**
- * Increments the reportCount on a review
+ * Reports a review. Each person counts once per review, however often they
+ * report it; older app versions, which don't say who is reporting, count as one.
  * @param reviewId Review ObjectId
+ * @param uid Who is reporting
  * @returns true if the review was found and updated
  */
-export async function reportReview(reviewId: ObjectId): Promise<boolean> {
+export async function reportReview(reviewId: ObjectId, uid: string = UNKNOWN_REPORTER): Promise<boolean> {
     await connectToDatabase();
 
     if (!collections.reviews) {
@@ -384,14 +397,26 @@ export async function reportReview(reviewId: ObjectId): Promise<boolean> {
         throw new Error("Invalid review ID");
     }
 
-    const result = await collections.reviews.updateOne(
-        { _id: reviewId },
-        { $inc: { reportCount: 1 } }
-    );
+    if (!collections.reviewReports) {
+        throw new Error("Review reports collection not initialized");
+    }
 
-    if (result.matchedCount === 0) {
+    if (!(await collections.reviews.findOne({ _id: reviewId }, { projection: { _id: 1 } }))) {
         return false;
     }
+
+    const report = { review_oid: reviewId, uid };
+    const { upsertedCount } = await collections.reviewReports.updateOne(
+        report,
+        { $setOnInsert: report },
+        { upsert: true }
+    );
+    if (upsertedCount === 0) {
+        console.log(`Review ${reviewId} already reported by this person`);
+        return true;
+    }
+
+    await collections.reviews.updateOne({ _id: reviewId }, { $inc: { reportCount: 1 } });
 
     console.log(`Review ${reviewId} reported (count incremented)`);
     return true;
