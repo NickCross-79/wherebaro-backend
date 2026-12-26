@@ -1,5 +1,5 @@
 import Item from "../models/Item";
-import { WIKI_IMAGE_FIXES } from "./itemMappings";
+import { DATES_MISSING_FROM_WIKI, WIKI_IMAGE_FIXES } from "./itemMappings";
 
 export interface RawBaroItemData {
     Name: string;
@@ -32,7 +32,9 @@ export function mapRawItemToBaroItem(rawData: any): Item {
         rawData.CreditCost,
         rawData.DucatCost,
         rawData.Type,
-        combinedOfferingDates,
+        combinedOfferingDates.length > 0
+            ? combinedOfferingDates
+            : DATES_MISSING_FROM_WIKI[rawData.Name?.toLowerCase()] ?? [],
         [], // Initial empty likes array
         [], // Initial empty reviews array
         undefined, // uniqueName

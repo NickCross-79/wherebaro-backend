@@ -15,25 +15,21 @@ export interface SyncResult {
     changes: { name: string; fieldsUpdated: string[] }[];
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long a visit may be missing from the wiki before the wiki is believed. */
-const WIKI_LAG_MS = 21 * DAY_MS;
 /** Two dates this close are the same visit. */
-const SAME_VISIT_MS = 3 * DAY_MS;
+const SAME_VISIT_MS = 3 * 24 * 60 * 60 * 1000;
 
 /**
- * The wiki's offering dates, plus any recent visit it has not listed yet.
+ * The wiki's offering dates, plus any later visit it has not listed for the item.
  *
  * The sync runs while Baro is here, often before anyone has added the visit to
- * the wiki. Taking the wiki's dates alone dropped the current visit, which could
- * leave an item with a single date and so mark it NEW.
+ * the wiki, and for some items the wiki lists no dates at all. Taking the wiki's
+ * dates alone erased those visits, which could leave an item with a single date
+ * and so mark it NEW. The wiki can still correct anything up to its last date.
  */
-export function mergeOfferingDates(wikiDates: string[], dbDates: string[], now: Date = new Date()): string[] {
+export function mergeOfferingDates(wikiDates: string[], dbDates: string[]): string[] {
     const time = (date: string) => new Date(date).getTime();
-    const missing = dbDates.filter((date) =>
-        now.getTime() - time(date) <= WIKI_LAG_MS &&
-        !wikiDates.some((wikiDate) => Math.abs(time(wikiDate) - time(date)) <= SAME_VISIT_MS)
-    );
+    const lastWikiDate = Math.max(-Infinity, ...wikiDates.map(time));
+    const missing = dbDates.filter((date) => time(date) - lastWikiDate > SAME_VISIT_MS);
     return [...new Set([...wikiDates, ...missing])].sort();
 }
 
@@ -43,8 +39,7 @@ export function mergeOfferingDates(wikiDates: string[], dbDates: string[], now: 
  */
 export function getChangedFields(
     wikiItem: { name: string; wikiImageLink: string; link: string; creditPrice: number; ducatPrice: number; type: string; offeringDates: string[] },
-    dbItem: Record<string, any>,
-    now: Date = new Date()
+    dbItem: Record<string, any>
 ): Record<string, any> | null {
     const updates: Record<string, any> = {};
 
@@ -54,7 +49,7 @@ export function getChangedFields(
 
         if (field === "offeringDates") {
             const dbDates = [...(dbValue as string[] || [])].sort();
-            const wikiDates = mergeOfferingDates(wikiValue as string[], dbDates, now);
+            const wikiDates = mergeOfferingDates(wikiValue as string[], dbDates);
             if (JSON.stringify(wikiDates) !== JSON.stringify(dbDates)) {
                 updates[field] = wikiDates;
             }

@@ -13,6 +13,12 @@ describe("mapItem", () => {
       expect(item.wikiImageLink).toBe("3DayCreditBooster.png");
     });
 
+    it("supplies known dates only while the wiki lists none", () => {
+      const raw = { Name: "Fae Path Ephemera", Image: "x.png", Link: "/x" };
+      expect(mapRawItemToBaroItem(raw).offeringDates).toEqual(["2026-12-25"]);
+      expect(mapRawItemToBaroItem({ ...raw, OfferingDates: ["2027-01-08"] }).offeringDates).toEqual(["2027-01-08"]);
+    });
+
     it("maps a complete raw item to an Item", () => {
       const raw = {
         Name: "Primed Flow",
