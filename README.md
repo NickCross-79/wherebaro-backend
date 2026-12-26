@@ -297,6 +297,7 @@ They are the ones the Whenbaro Admin app triggers.
 | POST | `/baroResyncInventory` | 🔒 | Re-resolve Baro's manifest into `current`. Sends no notifications — safe mid-visit and safe to repeat |
 | POST | `/baroArrivalManual` | 🔒 | Full arrival flow. **Notifies every registered device**, plus wishlist matches |
 | POST | `/baroDepartureManual` | 🔒 | Full departure flow. **Notifies every registered device** and clears all votes |
+| POST | `/mergeDuplicatesManual` | 🔒 | Temporary. Previews merging duplicate items; `?apply=true` backs up and saves |
 | GET/POST | `/baroDepartingSoonManual` | — | Send the departing-soon warning notification |
 | GET/POST | `/baroReconcileManual` | — | Repair `current` and send a missed arrival notification |
 | GET/POST | `/sendTestNotification` | — | Send test notification to all devices |

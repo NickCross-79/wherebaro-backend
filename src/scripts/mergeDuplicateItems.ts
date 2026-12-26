@@ -208,9 +208,14 @@ export async function collectBackup(db: Db): Promise<Record<string, any[]>> {
 /**
  * Runs every merge and correction. Each is its own transaction, so one that
  * fails leaves its records untouched and does not stop the others.
+ * @param log receives the report, one line at a time
  * @returns the number that failed
  */
-export async function run(client: MongoClient, apply: boolean): Promise<number> {
+export async function run(
+    client: MongoClient,
+    apply: boolean,
+    log: (line: string) => void = console.log
+): Promise<number> {
     const db = client.db("wherebaro");
     const steps = [
         ...MERGES.map((merge) => ({
@@ -225,17 +230,17 @@ export async function run(client: MongoClient, apply: boolean): Promise<number> 
 
     let failed = 0;
     for (const { label, execute } of steps) {
-        console.log(`\n${label}`);
+        log(`\n${label}`);
         try {
             const changes = apply
                 ? await client.withSession((session) => session.withTransaction(() => execute(session)))
                 : await execute();
             for (const change of changes.length > 0 ? changes : ["already done, nothing to change"]) {
-                console.log(`  ${change}`);
+                log(`  ${change}`);
             }
         } catch (error) {
             failed++;
-            console.error(`  SKIPPED, nothing changed: ${error instanceof Error ? error.message : error}`);
+            log(`  SKIPPED, nothing changed: ${error instanceof Error ? error.message : error}`);
         }
     }
     return failed;
