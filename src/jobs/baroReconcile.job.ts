@@ -36,7 +36,7 @@ function isSameCycle(a?: string, b?: string): boolean {
 }
 import { resolveBaroInventory } from "../services/itemService";
 import { fetchCurrent, upsertCurrent, claimArrivalNotification, releaseArrivalNotification } from "../services/currentService";
-import { sendBaroArrivalNotification, sendWishlistMatchNotification } from "../services/notificationService";
+import { sendBaroArrivalNotification, sendWishlistMatchNotifications } from "../services/notificationService";
 import { getWishlistMatchesForCurrentInventory } from "../services/wishlistService";
 
 export async function baroReconcileJob() {
@@ -111,10 +111,7 @@ export async function baroReconcileJob() {
 
         try {
             const wishlistMatches = await getWishlistMatchesForCurrentInventory();
-            for (const [token, itemNames] of wishlistMatches) {
-                const result = await sendWishlistMatchNotification(token, itemNames);
-                if (result.success) wishlistSent++;
-            }
+            wishlistSent = (await sendWishlistMatchNotifications(wishlistMatches)).success;
             if (wishlistSent > 0) {
                 console.log(`[Baro Reconcile] Sent ${wishlistSent} wishlist notification(s)`);
             }

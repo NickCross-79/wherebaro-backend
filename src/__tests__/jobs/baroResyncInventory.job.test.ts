@@ -25,7 +25,7 @@ jest.mock("../../services/currentService", () => ({
 // even import them, and this proves the wiring keeps it that way.
 jest.mock("../../services/notificationService", () => ({
   sendBaroArrivalNotification: jest.fn(),
-  sendWishlistMatchNotification: jest.fn(),
+  sendWishlistMatchNotifications: jest.fn(),
   sendPushNotifications: jest.fn(),
 }));
 
@@ -34,7 +34,7 @@ import { resolveBaroInventory } from "../../services/itemService";
 import { fetchCurrent, upsertCurrent, markArrivalNotified } from "../../services/currentService";
 import {
   sendBaroArrivalNotification,
-  sendWishlistMatchNotification,
+  sendWishlistMatchNotifications,
   sendPushNotifications,
 } from "../../services/notificationService";
 
@@ -97,7 +97,7 @@ describe("baroResyncInventory.job", () => {
     await baroResyncInventoryJob();
 
     expect(sendBaroArrivalNotification).not.toHaveBeenCalled();
-    expect(sendWishlistMatchNotification).not.toHaveBeenCalled();
+    expect(sendWishlistMatchNotifications).not.toHaveBeenCalled();
     expect(sendPushNotifications).not.toHaveBeenCalled();
   });
 

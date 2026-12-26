@@ -58,6 +58,68 @@ export async function sendTestPushNotifications(
   return sendToTokens(pushTokens, title, body, data);
 }
 
+/**
+ * Sends one chunk and returns a ticket per message, or null for any that could
+ * not be sent.
+ *
+ * Expo refuses a whole request when its tokens belong to more than one project,
+ * so a single stray token would cost everyone in its chunk their notification.
+ * Nothing was sent in that case, so split the chunk until the stray is alone.
+ */
+async function sendChunk(chunk: ExpoPushMessage[]): Promise<(ExpoPushTicket | null)[]> {
+  try {
+    return await expo.sendPushNotificationsAsync(chunk);
+  } catch (error) {
+    if ((error as { code?: string })?.code === 'PUSH_TOO_MANY_EXPERIENCE_IDS' && chunk.length > 1) {
+      const middle = Math.ceil(chunk.length / 2);
+      return [...(await sendChunk(chunk.slice(0, middle))), ...(await sendChunk(chunk.slice(middle)))];
+    }
+    console.error('[Notifications] Error sending chunk:', error);
+    return chunk.map(() => null);
+  }
+}
+
+/**
+ * Sends messages in Expo-sized chunks, retiring devices that are gone.
+ *
+ * Each chunk's tickets are matched against that chunk's own messages. Tickets
+ * come back in the order of the chunk they belong to; matching them against the
+ * whole message list breaks as soon as one chunk throws, because every later
+ * ticket shifts onto the wrong token and a DeviceNotRegistered error deactivates
+ * some other user's device.
+ */
+async function sendMessages(messages: ExpoPushMessage[]): Promise<{ success: number; failed: number }> {
+  let success = 0;
+  let failed = 0;
+
+  for (const chunk of expo.chunkPushNotifications(messages)) {
+    const tickets = await sendChunk(chunk);
+
+    for (let i = 0; i < chunk.length; i++) {
+      const ticket = tickets[i];
+      const token = chunk[i].to as string;
+
+      if (ticket?.status === 'ok') {
+        success++;
+        continue;
+      }
+
+      failed++;
+      if (!ticket) continue; // the chunk's own error is already logged
+
+      console.error(`[Notifications] Failed for ${truncate(token)}: ${ticket.message} (${ticket.details?.error})`);
+
+      // Only retire a token if the device itself is unregistered, not for
+      // server-side config issues like a missing FCM key
+      if (ticket.details?.error === 'DeviceNotRegistered') {
+        await retireDeadToken(token);
+      }
+    }
+  }
+
+  return { success, failed };
+}
+
 async function sendToTokens(
   pushTokens: string[],
   title: string,
@@ -93,43 +155,7 @@ async function sendToTokens(
       });
     }
 
-    // Send in Expo-sized chunks and match each chunk's tickets against that
-    // chunk's own messages. Tickets come back in the order of the chunk they
-    // belong to; matching them against the whole message list breaks as soon as
-    // one chunk throws, because every later ticket shifts onto the wrong token
-    // and a DeviceNotRegistered error deactivates some other user's device.
-    let successCount = 0;
-    let failedCount = 0;
-
-    for (const chunk of expo.chunkPushNotifications(messages)) {
-      let tickets: ExpoPushTicket[];
-      try {
-        tickets = await expo.sendPushNotificationsAsync(chunk);
-      } catch (error) {
-        console.error('[Notifications] Error sending chunk:', error);
-        failedCount += chunk.length;
-        continue;
-      }
-
-      for (let i = 0; i < chunk.length; i++) {
-        const ticket = tickets[i];
-        const token = chunk[i].to as string;
-
-        if (!ticket || ticket.status === 'error') {
-          failedCount++;
-          console.error(`[Notifications] Failed for ${truncate(token)}: ${ticket?.message ?? 'no ticket returned'} (${ticket?.details?.error})`);
-
-          // Only deactivate token if the device itself is unregistered
-          // Don't deactivate for server-side config issues like missing FCM key
-          if (ticket?.details?.error === 'DeviceNotRegistered') {
-            console.log(`[Notifications] Deactivating unregistered device: ${truncate(token)}`);
-            await retireDeadToken(token);
-          }
-        } else {
-          successCount++;
-        }
-      }
-    }
+    const { success: successCount, failed: failedCount } = await sendMessages(messages);
 
     console.log(`[Notifications] Result: ${successCount} sent, ${failedCount} failed`);
     return { success: successCount, failed: failedCount };
@@ -182,53 +208,41 @@ export async function sendBaroDepartureNotification(): Promise<void> {
 }
 
 /**
- * Send a targeted wishlist notification to a specific push token.
- * Tells the user which of their wishlisted items Baro brought.
- * @param pushToken - The Expo push token to send to
- * @param itemNames - The item names that matched their wishlist
+ * Tell each device which of its wishlisted items Baro brought.
+ *
+ * Sent in chunks: one request per device took minutes for a couple of thousand
+ * devices, long enough for Azure to stop the job before it reached them all.
+ * @param matches - Push token -> names of the wishlisted items Baro has
  */
-export async function sendWishlistMatchNotification(
-  pushToken: string,
-  itemNames: string[]
-): Promise<{ success: boolean }> {
-  try {
+export async function sendWishlistMatchNotifications(
+  matches: Map<string, string[]>
+): Promise<{ success: number; failed: number }> {
+  const messages: ExpoPushMessage[] = [];
+  let invalid = 0;
+
+  for (const [pushToken, itemNames] of matches) {
     if (!Expo.isExpoPushToken(pushToken)) {
       console.error(`[Notifications] Invalid Expo push token: ${truncate(pushToken)}`);
       await retireDeadToken(pushToken);
-      return { success: false };
+      invalid++;
+      continue;
     }
 
-    const title = itemNames.length === 1
-      ? 'Baro brought an item on your wishlist!'
-      : `Baro brought ${itemNames.length} items on your wishlist!`;
-
-    const body = itemNames.length === 1
-      ? 'Grab it before he leaves!'
-      : 'Grab them before he leaves!';
-
-    const message: ExpoPushMessage = {
+    const single = itemNames.length === 1;
+    messages.push({
       to: pushToken,
       sound: 'default',
-      title,
-      body,
+      title: single
+        ? 'Baro brought an item on your wishlist!'
+        : `Baro brought ${itemNames.length} items on your wishlist!`,
+      body: single ? 'Grab it before he leaves!' : 'Grab them before he leaves!',
       data: { type: 'wishlist-match', items: itemNames },
       priority: 'high',
       channelId: 'baro-alerts',
-    };
-
-    const [ticket] = await expo.sendPushNotificationsAsync([message]);
-
-    if (ticket.status === 'error') {
-      console.error(`[Notifications] Wishlist notification failed for ${truncate(pushToken)}: ${ticket.message}`);
-      if (ticket.details?.error === 'DeviceNotRegistered') {
-        await retireDeadToken(pushToken);
-      }
-      return { success: false };
-    }
-
-    return { success: true };
-  } catch (error) {
-    console.error(`[Notifications] Error sending wishlist notification:`, error);
-    return { success: false };
+    });
   }
+
+  const { success, failed } = await sendMessages(messages);
+  console.log(`[Notifications] Wishlist result: ${success} sent, ${failed + invalid} failed`);
+  return { success, failed: failed + invalid };
 }

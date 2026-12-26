@@ -30,7 +30,7 @@ jest.mock("../../services/currentService", () => ({
 
 jest.mock("../../services/notificationService", () => ({
   sendBaroArrivalNotification: jest.fn().mockResolvedValue(undefined),
-  sendWishlistMatchNotification: jest.fn().mockResolvedValue({ success: true }),
+  sendWishlistMatchNotifications: jest.fn(async (m: Map<string, string[]>) => ({ success: m.size, failed: 0 })),
 }));
 
 jest.mock("../../services/wishlistService", () => ({
@@ -42,7 +42,7 @@ import { resolveBaroInventory } from "../../services/itemService";
 import { upsertCurrent, claimArrivalNotification, releaseArrivalNotification } from "../../services/currentService";
 import {
   sendBaroArrivalNotification,
-  sendWishlistMatchNotification,
+  sendWishlistMatchNotifications,
 } from "../../services/notificationService";
 import { getWishlistMatchesForCurrentInventory } from "../../services/wishlistService";
 
@@ -52,7 +52,7 @@ const mockUpsert = upsertCurrent as jest.Mock;
 const mockMarkNotified = claimArrivalNotification as jest.Mock;
 const mockRelease = releaseArrivalNotification as jest.Mock;
 const mockSendArrival = sendBaroArrivalNotification as jest.Mock;
-const mockSendWishlist = sendWishlistMatchNotification as jest.Mock;
+const mockSendWishlist = sendWishlistMatchNotifications as jest.Mock;
 const mockGetWishlist = getWishlistMatchesForCurrentInventory as jest.Mock;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -259,9 +259,8 @@ describe("baroArrival.job", () => {
 
     const result = await baroArrivalJob();
 
-    expect(mockSendWishlist).toHaveBeenCalledTimes(2);
-    expect(mockSendWishlist).toHaveBeenCalledWith("token-A", ["Primed Flow"]);
-    expect(mockSendWishlist).toHaveBeenCalledWith("token-B", ["Prisma Grinlok", "Primed Flow"]);
+    expect(mockSendWishlist).toHaveBeenCalledTimes(1);
+    expect(mockSendWishlist).toHaveBeenCalledWith(wishlistMap);
     expect(result.wishlistSent).toBe(2);
   });
 
