@@ -1,6 +1,7 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { Expo } from "expo-server-sdk";
 import { registerPushTokenJob } from "../../jobs/registerPushToken.job";
+import { isOptionalString } from "../../utils/validation";
 
 export async function registerPushToken(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -29,6 +30,17 @@ export async function registerPushToken(request: HttpRequest, context: Invocatio
                     "Access-Control-Allow-Origin": "*"
                 },
                 body: JSON.stringify({ error: "Invalid Expo push token" })
+            };
+        }
+
+        if (!isOptionalString(body.deviceId)) {
+            return {
+                status: 400,
+                headers: {
+                    "Content-Type": "application/json",
+                    "Access-Control-Allow-Origin": "*"
+                },
+                body: JSON.stringify({ error: "Invalid parameter: deviceId" })
             };
         }
 

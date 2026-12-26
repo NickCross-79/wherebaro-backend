@@ -1,5 +1,6 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { voteJob, VotePayload } from "../../jobs/vote.job";
+import { isNonEmptyString, isObjectIdString } from "../../utils/validation";
 
 export async function voteItem(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -19,14 +20,14 @@ export async function voteItem(request: HttpRequest, context: InvocationContext)
         const body = await request.text();
         const payload: VotePayload = JSON.parse(body);
 
-        if (!payload.item_oid || !payload.uid || !payload.voteType) {
+        if (!isObjectIdString(payload.item_oid) || !isNonEmptyString(payload.uid) || !payload.voteType) {
             return {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
                     "Access-Control-Allow-Origin": "*"
                 },
-                body: JSON.stringify({ error: "Missing required fields: item_oid, uid, voteType" })
+                body: JSON.stringify({ error: "Missing or invalid fields: item_oid, uid, voteType" })
             };
         }
 

@@ -1,5 +1,6 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { removePushTokenJob } from "../../jobs/removePushToken.job";
+import { isNonEmptyString } from "../../utils/validation";
 
 export async function removePushToken(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -7,14 +8,14 @@ export async function removePushToken(request: HttpRequest, context: InvocationC
     try {
         const body = await request.json() as { token?: string };
 
-        if (!body?.token) {
+        if (!isNonEmptyString(body?.token)) {
             return {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
                     "Access-Control-Allow-Origin": "*"
                 },
-                body: JSON.stringify({ error: "Missing required parameter: token" })
+                body: JSON.stringify({ error: "Missing or invalid parameter: token" })
             };
         }
 

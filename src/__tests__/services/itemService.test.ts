@@ -133,6 +133,8 @@ describe("itemService", () => {
 
       const result = await fetchAllItems();
       expect(result).toHaveLength(2);
+      // Tokens are most of the collection's size: they must not even be loaded.
+      expect(mockCollections.items.find).toHaveBeenCalledWith({}, { projection: { wishlistPushTokens: 0 } });
       expect(result[0].name).toBe("Primed Flow");
     });
 

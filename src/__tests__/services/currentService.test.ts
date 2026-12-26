@@ -7,6 +7,7 @@ import {
   upsertCurrent,
   claimArrivalNotification,
   releaseArrivalNotification,
+  claimDepartureNotification,
 } from "../../services/currentService";
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
@@ -79,6 +80,9 @@ describe("currentService", () => {
 
       expect(result.items).toEqual([{ _id: itemId, name: "Primed Flow", wishlistCount: 2 }]);
       expect(JSON.stringify(result)).not.toContain("ExponentPushToken");
+      expect(mockCollections.items.find).toHaveBeenCalledWith(expect.anything(), {
+        projection: { wishlistPushTokens: 0 },
+      });
     });
 
     it("populates inventory with full item objects when Baro is active", async () => {
@@ -236,5 +240,22 @@ describe("releaseArrivalNotification", () => {
       { arrivalNotifiedFor: ACTIVATION },
       { $unset: { arrivalNotifiedFor: "" } }
     );
+  });
+});
+
+describe("claimDepartureNotification", () => {
+  it("wins once per visit, however the expiry is written", async () => {
+    let stored: string | undefined;
+    mockCollections.current = {
+      updateOne: jest.fn(async (filter: any, update: any) => {
+        if (stored === filter.departureNotifiedFor.$ne) return { modifiedCount: 0 };
+        stored = update.$set.departureNotifiedFor;
+        return { modifiedCount: 1 };
+      }),
+    };
+
+    expect(await claimDepartureNotification("2026-12-27T14:00:00.000Z")).toBe(true);
+    expect(await claimDepartureNotification("2026-12-27T14:00:00Z")).toBe(false);
+    expect(await claimDepartureNotification("2027-01-10T14:00:00.000Z")).toBe(true);
   });
 });

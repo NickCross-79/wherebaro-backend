@@ -345,7 +345,7 @@ The backend runs four CRON-triggered jobs aligned to Baro Ki'Teer's biweekly vis
 | **baroVisitUpdate** | `10 0 14 * * Fri` | Fri 9:00:10 AM | Fetches Baro data from warframestat.us, resolves inventory items, updates `current` document |
 | **baroArrivalNotification** | `0 0 14 * * Fri` | Fri 9:00 AM | Checks if Baro arrived → sends arrival notification + wishlist match notifications |
 | **baroDepartingSoonNotification** | `0 0 11 * * Sun` | Sun 6:00 AM | Checks if Baro is leaving within ~3 hours → sends departing-soon reminder |
-| **baroDepartureNotification** | `10 0 14 * * Sun` | Sun 9:00:10 AM | Checks if Baro departed → sends departure notification, then updates `current` |
+| **baroDepartureNotification** | `10 0 13-15 * * Sun` | Sun 8:00:10, 9:00:10 and 10:00:10 AM | Checks if Baro departed → clears votes, sends the departure notification once per visit, then updates `current`. Runs three times because he leaves at 13:00 UTC in summer and 14:00 UTC in winter |
 
 ### Notification Types
 

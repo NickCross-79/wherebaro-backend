@@ -49,7 +49,10 @@ export async function fetchCurrent(): Promise<CurrentBaroData> {
             .map((item: any) => (typeof item === "string" ? new ObjectId(item) : item._id ?? item))
             .filter(Boolean);
 
-        const itemDocs = await collections.items.find({ _id: { $in: itemIds } }).toArray();
+        // Push tokens are most of each item's size, so don't load them at all.
+        const itemDocs = await collections.items
+            .find({ _id: { $in: itemIds } }, { projection: { wishlistPushTokens: 0 } })
+            .toArray();
 
         // This is served as-is by the public getCurrent endpoint. A push token is
         // all anyone needs to send that device a notification, so it must not leave
@@ -157,6 +160,47 @@ export async function claimArrivalNotification(activation: string): Promise<bool
     );
 
     return result.modifiedCount === 1;
+}
+
+/**
+ * Atomically claims the right to send the departure notification for a visit,
+ * named by its expiry. The departure job runs several times on a Sunday, and
+ * the stored expiry can stay in the past between runs when the next cycle isn't
+ * published yet, so without this every run would notify every device again.
+ *
+ * Stored in ISO form, since the same expiry can be serialized differently
+ * depending on which source wrote it.
+ *
+ * @returns true if this caller now owns the notification for `expiry`
+ */
+export async function claimDepartureNotification(expiry: string): Promise<boolean> {
+    await connectToDatabase();
+
+    if (!collections.current) {
+        throw new Error("Current collection not initialized");
+    }
+
+    const visit = new Date(expiry).toISOString();
+    const result = await collections.current.updateOne(
+        { departureNotifiedFor: { $ne: visit } },
+        { $set: { departureNotifiedFor: visit } }
+    );
+
+    return result.modifiedCount === 1;
+}
+
+/** Gives up a claim taken with claimDepartureNotification so a later run can retry. */
+export async function releaseDepartureNotification(expiry: string): Promise<void> {
+    await connectToDatabase();
+
+    if (!collections.current) {
+        throw new Error("Current collection not initialized");
+    }
+
+    await collections.current.updateOne(
+        { departureNotifiedFor: new Date(expiry).toISOString() },
+        { $unset: { departureNotifiedFor: "" } }
+    );
 }
 
 /**

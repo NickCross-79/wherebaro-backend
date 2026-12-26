@@ -1,6 +1,7 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { Expo } from "expo-server-sdk";
 import { bulkSyncWishlistPushTokenJob, BulkWishlistSyncPayload } from "../../jobs/wishlistPushTokens.job";
+import { isNonEmptyString, isObjectIdString } from "../../utils/validation";
 
 export async function bulkSyncWishlistPushToken(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -9,14 +10,19 @@ export async function bulkSyncWishlistPushToken(request: HttpRequest, context: I
         const body = await request.text();
         const payload: BulkWishlistSyncPayload = JSON.parse(body);
 
-        if (!payload.item_oids || !Array.isArray(payload.item_oids) || !payload.pushToken || !payload.action) {
+        if (
+            !Array.isArray(payload.item_oids) ||
+            !payload.item_oids.every(isObjectIdString) ||
+            !isNonEmptyString(payload.pushToken) ||
+            !payload.action
+        ) {
             return {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
                     "Access-Control-Allow-Origin": "*"
                 },
-                body: JSON.stringify({ error: "Missing required fields: item_oids (array), pushToken, action ('add' | 'remove')" })
+                body: JSON.stringify({ error: "Missing or invalid fields: item_oids (array), pushToken, action ('add' | 'remove')" })
             };
         }
 
