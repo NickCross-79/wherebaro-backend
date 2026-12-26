@@ -29,7 +29,7 @@ jest.mock("../../services/currentService", () => ({
 
 jest.mock("../../services/notificationService", () => ({
   sendBaroArrivalNotification: jest.fn().mockResolvedValue(undefined),
-  sendWishlistMatchNotification: jest.fn().mockResolvedValue({ success: true }),
+  sendWishlistMatchNotifications: jest.fn(async (m: Map<string, string[]>) => ({ success: m.size, failed: 0 })),
 }));
 
 jest.mock("../../services/wishlistService", () => ({

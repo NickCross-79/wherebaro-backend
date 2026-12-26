@@ -13,7 +13,7 @@
 import { fetchBaroData, isBaroActive, isStaleCycle, BaroApiResponse } from "../services/baroApiService";
 import { resolveBaroInventory } from "../services/itemService";
 import { upsertCurrent, claimArrivalNotification, releaseArrivalNotification } from "../services/currentService";
-import { sendBaroArrivalNotification, sendWishlistMatchNotification } from "../services/notificationService";
+import { sendBaroArrivalNotification, sendWishlistMatchNotifications } from "../services/notificationService";
 import { getWishlistMatchesForCurrentInventory } from "../services/wishlistService";
 
 const INVENTORY_RETRY_ATTEMPTS = 30;
@@ -126,10 +126,7 @@ export async function baroArrivalJob() {
         // Send targeted wishlist notifications
         try {
             const wishlistMatches = await getWishlistMatchesForCurrentInventory();
-            for (const [token, itemNames] of wishlistMatches) {
-                const result = await sendWishlistMatchNotification(token, itemNames);
-                if (result.success) wishlistSent++;
-            }
+            wishlistSent = (await sendWishlistMatchNotifications(wishlistMatches)).success;
             if (wishlistSent > 0) {
                 console.log(`[Baro Arrival] Sent ${wishlistSent} wishlist notification(s)`);
             }

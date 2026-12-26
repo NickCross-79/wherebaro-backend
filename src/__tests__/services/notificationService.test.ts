@@ -6,7 +6,7 @@ import {
   sendBaroArrivalNotification,
   sendBaroDepartingSoonNotification,
   sendBaroDepartureNotification,
-  sendWishlistMatchNotification,
+  sendWishlistMatchNotifications,
 } from "../../services/notificationService";
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
@@ -53,6 +53,7 @@ const mockPruneWishlist = pruneWishlistPushToken as jest.Mock;
 describe("notificationService", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSendPushNotificationsAsync.mockReset();
     mockIsExpoPushToken.mockReturnValue(true);
   });
 
@@ -267,15 +268,15 @@ describe("notificationService", () => {
     });
   });
 
-  // ── sendWishlistMatchNotification ──────────────────────────────────────────
+  // ── sendWishlistMatchNotifications ──────────────────────────────────────────
 
-  describe("sendWishlistMatchNotification", () => {
+  describe("sendWishlistMatchNotifications", () => {
     it("sends single-item wishlist notification", async () => {
       mockSendPushNotificationsAsync.mockResolvedValue([{ status: "ok" }]);
 
-      const result = await sendWishlistMatchNotification("token-1", ["Primed Flow"]);
+      const result = await sendWishlistMatchNotifications(new Map([["token-1", ["Primed Flow"]]]));
 
-      expect(result.success).toBe(true);
+      expect(result).toEqual({ success: 1, failed: 0 });
       const sentMessage = mockSendPushNotificationsAsync.mock.calls[0][0][0];
       expect(sentMessage.title).toContain("an item");
       expect(sentMessage.body).toContain("Grab it");
@@ -285,31 +286,31 @@ describe("notificationService", () => {
     it("sends multi-item wishlist notification", async () => {
       mockSendPushNotificationsAsync.mockResolvedValue([{ status: "ok" }]);
 
-      const result = await sendWishlistMatchNotification("token-1", ["Primed Flow", "Prisma Grinlok"]);
+      const result = await sendWishlistMatchNotifications(new Map([["token-1", ["Primed Flow", "Prisma Grinlok"]]]));
 
-      expect(result.success).toBe(true);
+      expect(result).toEqual({ success: 1, failed: 0 });
       const sentMessage = mockSendPushNotificationsAsync.mock.calls[0][0][0];
       expect(sentMessage.title).toContain("2 items");
       expect(sentMessage.body).toContain("Grab them");
     });
 
-    it("returns false for invalid push token", async () => {
+    it("reports a failure for invalid push token", async () => {
       mockIsExpoPushToken.mockReturnValue(false);
 
-      const result = await sendWishlistMatchNotification("bad-token", ["Item"]);
+      const result = await sendWishlistMatchNotifications(new Map([["bad-token", ["Item"]]]));
 
-      expect(result.success).toBe(false);
+      expect(result).toEqual({ success: 0, failed: 1 });
       expect(mockDeactivateToken).toHaveBeenCalledWith("bad-token");
     });
 
-    it("returns false when send fails with DeviceNotRegistered", async () => {
+    it("reports a failure when send fails with DeviceNotRegistered", async () => {
       mockSendPushNotificationsAsync.mockResolvedValue([
         { status: "error", message: "Not registered", details: { error: "DeviceNotRegistered" } },
       ]);
 
-      const result = await sendWishlistMatchNotification("token-1", ["Item"]);
+      const result = await sendWishlistMatchNotifications(new Map([["token-1", ["Item"]]]));
 
-      expect(result.success).toBe(false);
+      expect(result).toEqual({ success: 0, failed: 1 });
       expect(mockDeactivateToken).toHaveBeenCalledWith("token-1");
     });
 
@@ -320,7 +321,7 @@ describe("notificationService", () => {
         { status: "error", message: "Not registered", details: { error: "DeviceNotRegistered" } },
       ]);
 
-      await sendWishlistMatchNotification("token-1", ["Item"]);
+      await sendWishlistMatchNotifications(new Map([["token-1", ["Item"]]]));
 
       expect(mockPruneWishlist).toHaveBeenCalledWith("token-1");
     });
@@ -328,7 +329,7 @@ describe("notificationService", () => {
     it("removes an invalid token from every item wishlist", async () => {
       mockIsExpoPushToken.mockReturnValue(false);
 
-      await sendWishlistMatchNotification("bad-token", ["Item"]);
+      await sendWishlistMatchNotifications(new Map([["bad-token", ["Item"]]]));
 
       expect(mockPruneWishlist).toHaveBeenCalledWith("bad-token");
     });
@@ -338,7 +339,7 @@ describe("notificationService", () => {
         { status: "error", message: "Rate limited", details: { error: "MessageRateExceeded" } },
       ]);
 
-      await sendWishlistMatchNotification("token-1", ["Item"]);
+      await sendWishlistMatchNotifications(new Map([["token-1", ["Item"]]]));
 
       expect(mockPruneWishlist).not.toHaveBeenCalled();
       expect(mockDeactivateToken).not.toHaveBeenCalled();
@@ -350,17 +351,58 @@ describe("notificationService", () => {
       ]);
       mockPruneWishlist.mockRejectedValueOnce(new Error("db down"));
 
-      const result = await sendWishlistMatchNotification("token-1", ["Item"]);
+      const result = await sendWishlistMatchNotifications(new Map([["token-1", ["Item"]]]));
 
-      expect(result.success).toBe(false);
+      expect(result).toEqual({ success: 0, failed: 1 });
       expect(mockDeactivateToken).toHaveBeenCalledWith("token-1");
     });
 
-    it("returns false on unexpected error", async () => {
+    it("reports a failure on unexpected error", async () => {
       mockSendPushNotificationsAsync.mockRejectedValue(new Error("Network error"));
 
-      const result = await sendWishlistMatchNotification("token-1", ["Item"]);
-      expect(result.success).toBe(false);
+      const result = await sendWishlistMatchNotifications(new Map([["token-1", ["Item"]]]));
+      expect(result).toEqual({ success: 0, failed: 1 });
+    });
+
+    it("sends one request per chunk, not one per device", async () => {
+      const matches = new Map(Array.from({ length: 250 }, (_, i) => [`t${i}`, [`Item ${i}`]] as [string, string[]]));
+      mockChunkPushNotifications.mockImplementationOnce((m: any[]) => [m.slice(0, 100), m.slice(100, 200), m.slice(200)]);
+      mockSendPushNotificationsAsync.mockImplementation(async (c: any[]) => c.map(() => ({ status: "ok" })));
+
+      const result = await sendWishlistMatchNotifications(matches);
+
+      expect(result).toEqual({ success: 250, failed: 0 });
+      expect(mockSendPushNotificationsAsync).toHaveBeenCalledTimes(3);
+      const sent = mockSendPushNotificationsAsync.mock.calls.flatMap(([c]: any) => c);
+      expect(sent.every((m: any) => m.data.items[0] === `Item ${m.to.slice(1)}`)).toBe(true);
+    });
+
+    it("keeps going when one chunk fails", async () => {
+      const matches = new Map(["a", "b", "c"].map((t) => [t, ["Item"]] as [string, string[]]));
+      mockChunkPushNotifications.mockImplementationOnce((m: any[]) => m.map((x) => [x]));
+      mockSendPushNotificationsAsync
+        .mockResolvedValueOnce([{ status: "ok" }])
+        .mockRejectedValueOnce(new Error("Network error"))
+        .mockResolvedValueOnce([{ status: "ok" }]);
+
+      expect(await sendWishlistMatchNotifications(matches)).toEqual({ success: 2, failed: 1 });
+      expect(mockDeactivateToken).not.toHaveBeenCalled();
+    });
+
+    it("still reaches everyone else when a token from another project is mixed in", async () => {
+      const tokens = Array.from({ length: 100 }, (_, i) => (i === 37 ? "stray" : `t${i}`));
+      const delivered: string[] = [];
+      mockSendPushNotificationsAsync.mockImplementation(async (c: any[]) => {
+        if (c.length > 1 && c.some((m) => m.to === "stray")) {
+          throw Object.assign(new Error("mixed projects"), { code: "PUSH_TOO_MANY_EXPERIENCE_IDS" });
+        }
+        delivered.push(...c.map((m) => m.to));
+        return c.map(() => ({ status: "ok" }));
+      });
+
+      await sendWishlistMatchNotifications(new Map(tokens.map((t) => [t, ["Item"]])));
+
+      expect(delivered).toEqual(tokens); // each exactly once, in order
     });
   });
 });

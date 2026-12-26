@@ -44,7 +44,7 @@ jest.mock("../../services/itemService", () => ({ resolveBaroInventory: jest.fn()
 jest.mock("../../services/currentService", () => ({ upsertCurrent: jest.fn() }));
 jest.mock("../../services/notificationService", () => ({
   sendBaroArrivalNotification: jest.fn(),
-  sendWishlistMatchNotification: jest.fn(),
+  sendWishlistMatchNotifications: jest.fn(),
 }));
 jest.mock("../../services/wishlistService", () => ({ getWishlistMatchesForCurrentInventory: jest.fn() }));
 

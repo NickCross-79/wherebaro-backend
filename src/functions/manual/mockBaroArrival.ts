@@ -16,7 +16,7 @@ import { requireAdminAuth } from "../../utils/auth";
 import { connectToDatabase, db } from "../../db/database.service";
 import { resolveBaroInventory } from "../../services/itemService";
 import { upsertCurrent } from "../../services/currentService";
-import { sendBaroArrivalNotification, sendWishlistMatchNotification } from "../../services/notificationService";
+import { sendBaroArrivalNotification, sendWishlistMatchNotifications } from "../../services/notificationService";
 import { getWishlistMatchesForCurrentInventory } from "../../services/wishlistService";
 import { BaroApiInventoryItem } from "../../services/baroApiService";
 
@@ -72,10 +72,7 @@ export async function mockBaroArrivalHttp(request: HttpRequest, context: Invocat
         let wishlistSent = 0;
         try {
             const wishlistMatches = await getWishlistMatchesForCurrentInventory();
-            for (const [token, itemNames] of wishlistMatches) {
-                const result = await sendWishlistMatchNotification(token, itemNames);
-                if (result.success) wishlistSent++;
-            }
+            wishlistSent = (await sendWishlistMatchNotifications(wishlistMatches)).success;
         } catch (wishlistError) {
             context.error("[Mock Arrival] Error sending wishlist notifications:", wishlistError as Error);
         }
