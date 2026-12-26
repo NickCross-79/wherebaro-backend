@@ -49,7 +49,12 @@ export async function fetchCurrent(): Promise<CurrentBaroData> {
             .map((item: any) => (typeof item === "string" ? new ObjectId(item) : item._id ?? item))
             .filter(Boolean);
 
-        const fullItems = await collections.items.find({ _id: { $in: itemIds } }).toArray();
+        const itemDocs = await collections.items.find({ _id: { $in: itemIds } }).toArray();
+
+        // This is served as-is by the public getCurrent endpoint. A push token is
+        // all anyone needs to send that device a notification, so it must not leave
+        // the backend. Wishlist alerts read tokens in wishlistService instead.
+        const fullItems = itemDocs.map(({ wishlistPushTokens, ...item }: any) => item);
 
         return {
             isActive: true,

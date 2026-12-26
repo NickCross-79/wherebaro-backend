@@ -68,6 +68,19 @@ describe("currentService", () => {
       expect(result.items).toEqual([]);
     });
 
+    it("never returns wishlist push tokens, since getCurrent is public", async () => {
+      const itemId = new ObjectId();
+      setupCollections(
+        { isActive: true, activation: "", expiry: "", location: "Strata Relay", inventory: [itemId] },
+        [{ _id: itemId, name: "Primed Flow", wishlistCount: 2, wishlistPushTokens: ["ExponentPushToken[abc]"] }]
+      );
+
+      const result = await fetchCurrent();
+
+      expect(result.items).toEqual([{ _id: itemId, name: "Primed Flow", wishlistCount: 2 }]);
+      expect(JSON.stringify(result)).not.toContain("ExponentPushToken");
+    });
+
     it("populates inventory with full item objects when Baro is active", async () => {
       const itemId = new ObjectId();
       const fullItem = { _id: itemId, name: "Primed Flow", type: "Mod" };
