@@ -1,4 +1,5 @@
 import Item from "../models/Item";
+import { WIKI_IMAGE_FIXES } from "./itemMappings";
 
 export interface RawBaroItemData {
     Name: string;
@@ -25,7 +26,7 @@ export function mapRawItemToBaroItem(rawData: any): Item {
 
     return new Item(
         rawData.Name,
-        rawData.Image,
+        WIKI_IMAGE_FIXES[rawData.Image] ?? rawData.Image,
         "",
         rawData.Link,
         rawData.CreditCost,

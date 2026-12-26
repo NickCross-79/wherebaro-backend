@@ -19,12 +19,68 @@ function byItemId(id: ObjectId | { $in: ObjectId[] }): any {
 }
 
 /**
- * Add a push token to an item's wishlistPushTokens array.
- * Uses $addToSet to avoid duplicates.
- * @param itemId - The MongoDB ObjectId of the item
- * @param pushToken - The Expo push token to add
+ * Records whether a device has an item wishlisted, and returns whether that
+ * changes the item's count.
+ *
+ * This is what lets the app safely retry a request that failed: the second one
+ * finds nothing left to change. A device with no record yet is changing a choice
+ * made before records existed, which is always a real change.
  */
-export async function addWishlistPushToken(itemId: ObjectId, pushToken?: string): Promise<boolean> {
+async function recordWishlist(itemId: ObjectId, uid: string, active: boolean): Promise<boolean> {
+  const before = await collections.wishlists!.findOneAndUpdate(
+    { item_oid: itemId, uid },
+    { $set: { active } },
+    { upsert: true, returnDocument: 'before' }
+  );
+  return before?.active !== active;
+}
+
+/**
+ * Applies a wishlist change to an item. With a uid the count changes at most
+ * once per device; without one (older app versions) every request counts.
+ */
+async function changeWishlist(itemId: ObjectId, active: boolean, pushToken?: string, uid?: string): Promise<void> {
+  const items = collections.items!;
+  let targetId = itemId;
+  let counts = true;
+
+  if (uid) {
+    if (!collections.wishlists) throw new Error('Wishlists collection not initialized');
+    const item = await items.findOne(byItemId(itemId), { projection: { _id: 1 } });
+    if (!item) throw new Error(`Item not found: ${itemId}`);
+    targetId = item._id;
+    counts = await recordWishlist(targetId, uid, active);
+  }
+
+  const updateOps: any = {};
+  if (counts) updateOps.$inc = { wishlistCount: active ? 1 : -1 };
+  if (pushToken) updateOps[active ? '$addToSet' : '$pull'] = { wishlistPushTokens: pushToken };
+  if (Object.keys(updateOps).length === 0) return;
+
+  try {
+    const result = await items.updateOne(byItemId(targetId), updateOps);
+    if (result.matchedCount === 0) throw new Error(`Item not found: ${itemId}`);
+  } catch (error) {
+    // Not counted after all, so a retry must be able to count it
+    if (uid && counts) await recordWishlist(targetId, uid, !active).catch(() => {});
+    throw error;
+  }
+
+  if (!active) {
+    await items.updateOne(
+      { ...byItemId(targetId), wishlistCount: { $lt: 0 } },
+      { $set: { wishlistCount: 0 } }
+    );
+  }
+}
+
+/**
+ * Add an item to a device's wishlist.
+ * @param itemId - The MongoDB ObjectId of the item
+ * @param pushToken - The Expo push token to alert, if alerts are on
+ * @param uid - The device, so repeating the request doesn't count twice
+ */
+export async function addWishlistPushToken(itemId: ObjectId, pushToken?: string, uid?: string): Promise<boolean> {
   await connectToDatabase();
 
   if (!collections.items) {
@@ -39,49 +95,26 @@ export async function addWishlistPushToken(itemId: ObjectId, pushToken?: string)
     );
   }
 
-  const updateOps: any = { $inc: { wishlistCount: 1 } };
-  if (pushToken) {
-    updateOps.$addToSet = { wishlistPushTokens: pushToken };
-  }
-
-  const result = await collections.items.updateOne(
-    byItemId(itemId),
-    updateOps
-  );
-
-  if (result.matchedCount === 0) {
-    throw new Error(`Item not found: ${itemId}`);
-  }
+  await changeWishlist(itemId, true, pushToken, uid);
 
   console.log(`[Wishlist] Added wishlist to item ${itemId} (pushToken: ${pushToken ? 'yes' : 'no'})`);
   return true;
 }
 
 /**
- * Remove a push token from an item's wishlistPushTokens array.
+ * Remove an item from a device's wishlist.
  * @param itemId - The MongoDB ObjectId of the item
- * @param pushToken - The Expo push token to remove
+ * @param pushToken - The Expo push token to stop alerting
+ * @param uid - The device, so repeating the request doesn't count twice
  */
-export async function removeWishlistPushToken(itemId: ObjectId, pushToken?: string): Promise<boolean> {
+export async function removeWishlistPushToken(itemId: ObjectId, pushToken?: string, uid?: string): Promise<boolean> {
   await connectToDatabase();
 
   if (!collections.items) {
     throw new Error('Items collection not initialized');
   }
 
-  const updateOps: any = { $inc: { wishlistCount: -1 } };
-  if (pushToken) {
-    updateOps.$pull = { wishlistPushTokens: pushToken };
-  }
-
-  const result = await collections.items.updateOne(
-    byItemId(itemId),
-    updateOps
-  );
-
-  if (result.matchedCount === 0) {
-    throw new Error(`Item not found: ${itemId}`);
-  }
+  await changeWishlist(itemId, false, pushToken, uid);
 
   console.log(`[Wishlist] Removed wishlist from item ${itemId} (pushToken: ${pushToken ? 'yes' : 'no'})`);
   return true;

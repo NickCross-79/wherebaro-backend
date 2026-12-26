@@ -8,6 +8,11 @@ describe("mapItem", () => {
   // ── mapRawItemToBaroItem ───────────────────────────────────────────────────
 
   describe("mapRawItemToBaroItem", () => {
+    it("replaces a wiki image name that doesn't exist with the one that does", () => {
+      const item = mapRawItemToBaroItem({ Name: "3 Day Credit Booster", Image: "CreditBooster.png", Link: "/x" });
+      expect(item.wikiImageLink).toBe("3DayCreditBooster.png");
+    });
+
     it("maps a complete raw item to an Item", () => {
       const raw = {
         Name: "Primed Flow",

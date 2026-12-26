@@ -16,6 +16,10 @@ export const collections: {
   tempModImages?: mongoDB.Collection;
   votes?: mongoDB.Collection;
   psa?: mongoDB.Collection;
+  /** Who has which item wishlisted, so wishlistCount can't drift. */
+  wishlists?: mongoDB.Collection;
+  /** Who reported which review, so one person counts once. */
+  reviewReports?: mongoDB.Collection;
 } = {}
 
 export let db: mongoDB.Db;
@@ -67,6 +71,8 @@ export async function connectToDatabase () {
     collections.tempModImages = tempModImagesCollection;
     collections.votes = votesCollection;
     collections.psa = psaCollection;
+    collections.wishlists = db.collection("wishlists");
+    collections.reviewReports = db.collection("reviewReports");
 
     await reviewsCollection.createIndex({ item_oid: 1, uid: 1 }, { unique: true });
     await likesCollection.createIndex({ item_oid: 1, uid: 1 }, { unique: true });
@@ -78,7 +84,9 @@ export async function connectToDatabase () {
     await unknownItemsCollection.createIndex({ uniqueName: 1 }, { unique: true });
     await tempModImagesCollection.createIndex({ itemId: 1 }, { unique: true });
     await votesCollection.createIndex({ item_oid: 1, uid: 1 }, { unique: true });
+    await collections.wishlists.createIndex({ item_oid: 1, uid: 1 }, { unique: true });
+    await collections.reviewReports.createIndex({ review_oid: 1, uid: 1 }, { unique: true });
 
     isConnected = true;
-    console.log(`[DB] Connected to database: ${db.databaseName} (collections: items, current, reviews, likes, pushTokens, testPushTokens, unknownItems, tempModImages, votes, psa)`);
+    console.log(`[DB] Connected to database: ${db.databaseName} (collections: items, current, reviews, likes, pushTokens, testPushTokens, unknownItems, tempModImages, votes, psa, wishlists, reviewReports)`);
 }

@@ -1,5 +1,7 @@
 import { collections, connectToDatabase } from "../db/database.service";
 import Item from "../models/Item";
+import { uniqueNameForWfcdName } from "../utils/wfcdItems";
+import { findItemBySimilarName, findItemByUniqueName, normalizeItemName } from "./itemIdentityService";
 
 /** Fields that should be updated from wiki data */
 const SYNC_FIELDS = ["name", "wikiImageLink", "link", "creditPrice", "ducatPrice", "type", "offeringDates"] as const;
@@ -13,13 +15,36 @@ export interface SyncResult {
     changes: { name: string; fieldsUpdated: string[] }[];
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long a visit may be missing from the wiki before the wiki is believed. */
+const WIKI_LAG_MS = 21 * DAY_MS;
+/** Two dates this close are the same visit. */
+const SAME_VISIT_MS = 3 * DAY_MS;
+
+/**
+ * The wiki's offering dates, plus any recent visit it has not listed yet.
+ *
+ * The sync runs while Baro is here, often before anyone has added the visit to
+ * the wiki. Taking the wiki's dates alone dropped the current visit, which could
+ * leave an item with a single date and so mark it NEW.
+ */
+export function mergeOfferingDates(wikiDates: string[], dbDates: string[], now: Date = new Date()): string[] {
+    const time = (date: string) => new Date(date).getTime();
+    const missing = dbDates.filter((date) =>
+        now.getTime() - time(date) <= WIKI_LAG_MS &&
+        !wikiDates.some((wikiDate) => Math.abs(time(wikiDate) - time(date)) <= SAME_VISIT_MS)
+    );
+    return [...new Set([...wikiDates, ...missing])].sort();
+}
+
 /**
  * Compares a wiki item to a DB item and returns an object with only the changed fields.
  * Returns null if nothing changed.
  */
 export function getChangedFields(
     wikiItem: { name: string; wikiImageLink: string; link: string; creditPrice: number; ducatPrice: number; type: string; offeringDates: string[] },
-    dbItem: Record<string, any>
+    dbItem: Record<string, any>,
+    now: Date = new Date()
 ): Record<string, any> | null {
     const updates: Record<string, any> = {};
 
@@ -28,17 +53,37 @@ export function getChangedFields(
         const dbValue = dbItem[field];
 
         if (field === "offeringDates") {
-            const wikiDates = [...(wikiValue as string[])].sort();
             const dbDates = [...(dbValue as string[] || [])].sort();
+            const wikiDates = mergeOfferingDates(wikiValue as string[], dbDates, now);
             if (JSON.stringify(wikiDates) !== JSON.stringify(dbDates)) {
                 updates[field] = wikiDates;
             }
-        } else if (wikiValue !== dbValue) {
+        } else if (wikiValue !== undefined && wikiValue !== null && wikiValue !== "" && wikiValue !== dbValue) {
+            // A blank on the wiki never erases what is stored
             updates[field] = wikiValue;
         }
     }
 
     return Object.keys(updates).length > 0 ? updates : null;
+}
+
+/**
+ * Finds the stored item for a wiki item: by name, then by a looser name match,
+ * then by uniqueName. The last only accepts an item the wiki doesn't list under
+ * its own name, so one wiki entry can't take over another's record.
+ */
+async function findDbItem(wikiName: string, wikiNames: Set<string>) {
+    const byName = await collections.items!.findOne(
+        { name: { $regex: new RegExp(`^${escapeRegex(wikiName)}$`, "i") } },
+        { projection: { wishlistPushTokens: 0 } }
+    );
+    if (byName) return byName;
+
+    const similar = await findItemBySimilarName(wikiName);
+    if (similar) return similar;
+
+    const byUniqueName = await findItemByUniqueName(uniqueNameForWfcdName(wikiName) ?? undefined);
+    return byUniqueName && !wikiNames.has(normalizeItemName(byUniqueName.name ?? "")) ? byUniqueName : null;
 }
 
 /**
@@ -61,11 +106,10 @@ export async function syncItems(wikiItems: Item[]): Promise<SyncResult> {
         changes: [],
     };
 
+    const wikiNames = new Set(wikiItems.map((item) => normalizeItemName(item.name)));
+
     for (const wikiItem of wikiItems) {
-        // Match by name (case-insensitive)
-        const dbItem = await collections.items.findOne({
-            name: { $regex: new RegExp(`^${escapeRegex(wikiItem.name)}$`, "i") },
-        });
+        const dbItem = await findDbItem(wikiItem.name, wikiNames);
 
         if (!dbItem) {
             // Insert new item that doesn't exist in DB yet

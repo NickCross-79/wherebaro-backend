@@ -102,6 +102,51 @@ describe("wishlistService", () => {
     });
   });
 
+  // ── counting once per device ───────────────────────────────────────────────
+
+  describe("with a uid", () => {
+    /** One item and an in-memory wishlists collection, counting for real. */
+    const setup = (failOnce = false) => {
+      const item: any = { _id: new ObjectId(), count: 0 };
+      const records = new Map<string, boolean>();
+      setupCollections({
+        items: {
+          findOne: jest.fn(async () => ({ _id: item._id })),
+          updateOne: jest.fn(async (_q: any, ops: any) => {
+            if (failOnce && ops.$inc) { failOnce = false; throw new Error("network"); }
+            item.count += ops.$inc?.wishlistCount ?? 0;
+            return { matchedCount: 1 };
+          }),
+        },
+      });
+      mockCollections.wishlists = {
+        findOneAndUpdate: jest.fn(async ({ uid }: any, { $set }: any) => {
+          const before = records.has(uid) ? { active: records.get(uid) } : null;
+          records.set(uid, $set.active);
+          return before;
+        }),
+      };
+      return item;
+    };
+
+    it("counts a repeated add or remove once", async () => {
+      const item = setup();
+      for (let i = 0; i < 3; i++) await addWishlistPushToken(item._id, undefined, "a");
+      await addWishlistPushToken(item._id, undefined, "b");
+      expect(item.count).toBe(2);
+
+      for (let i = 0; i < 3; i++) await removeWishlistPushToken(item._id, undefined, "a");
+      expect(item.count).toBe(1);
+    });
+
+    it("counts a retry when the first attempt failed halfway", async () => {
+      const item = setup(true);
+      await expect(addWishlistPushToken(item._id, undefined, "a")).rejects.toThrow("network");
+      await addWishlistPushToken(item._id, undefined, "a");
+      expect(item.count).toBe(1);
+    });
+  });
+
   // ── bulkSyncWishlistPushToken ──────────────────────────────────────────────
 
   describe("bulkSyncWishlistPushToken", () => {

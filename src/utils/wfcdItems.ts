@@ -68,6 +68,33 @@ export function lookupWfcdItem(uniqueName: string): WfcdItem | null {
     );
 }
 
+// ─── Name Uniqueness ─────────────────────────────────────────────────────────
+
+let wfcdItemsByName: Map<string, WfcdItem[]> | null = null;
+
+function wfcdItemsNamed(name: string): WfcdItem[] {
+    if (!wfcdItemsByName) {
+        wfcdItemsByName = new Map();
+        for (const item of getWfcdItems()) {
+            if (!item.name) continue;
+            const key = item.name.toLowerCase();
+            wfcdItemsByName.set(key, [...(wfcdItemsByName.get(key) ?? []), item]);
+        }
+    }
+    return wfcdItemsByName.get(name.toLowerCase()) ?? [];
+}
+
+/** Whether several items share this name, e.g. "Blueprint". */
+export function isSharedWfcdName(name: string): boolean {
+    return wfcdItemsNamed(name).length > 1;
+}
+
+/** The uniqueName of the only item with this name, or null if none or several. */
+export function uniqueNameForWfcdName(name: string): string | null {
+    const matches = wfcdItemsNamed(name);
+    return matches.length === 1 ? matches[0].uniqueName : null;
+}
+
 // ─── Name Resolution (World State) ──────────────────────────────────────────
 
 let nameByUniqueName: Map<string, string> | null = null;

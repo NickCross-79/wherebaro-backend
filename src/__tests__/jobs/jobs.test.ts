@@ -96,13 +96,13 @@ describe("Job wrappers", () => {
     it("addWishlistPushTokenJob calls addWishlistPushToken with ObjectId", async () => {
       const id = new ObjectId();
       await addWishlistPushTokenJob({ item_oid: id.toHexString(), pushToken: "token-1" });
-      expect(addWishlistPushToken).toHaveBeenCalledWith(expect.any(ObjectId), "token-1");
+      expect(addWishlistPushToken).toHaveBeenCalledWith(expect.any(ObjectId), "token-1", undefined);
     });
 
     it("removeWishlistPushTokenJob calls removeWishlistPushToken with ObjectId", async () => {
       const id = new ObjectId();
       await removeWishlistPushTokenJob({ item_oid: id.toHexString(), pushToken: "token-1" });
-      expect(removeWishlistPushToken).toHaveBeenCalledWith(expect.any(ObjectId), "token-1");
+      expect(removeWishlistPushToken).toHaveBeenCalledWith(expect.any(ObjectId), "token-1", undefined);
     });
   });
 

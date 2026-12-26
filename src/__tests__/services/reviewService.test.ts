@@ -2,7 +2,7 @@
  * Tests for reviewService
  */
 import { ObjectId } from "mongodb";
-import { getReviewsForItem, postReview, updateReview, deleteReview } from "../../services/reviewService";
+import { getReviewsForItem, postReview, updateReview, deleteReview, reportReview } from "../../services/reviewService";
 import Review from "../../models/Review";
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
@@ -226,6 +226,38 @@ describe("reviewService", () => {
 
     it("throws when reviews collection is not initialized", async () => {
       await expect(deleteReview(new ObjectId(), "uid")).rejects.toThrow("Reviews collection not initialized");
+    });
+  });
+
+  // ── reportReview ───────────────────────────────────────────────────────────
+
+  describe("reportReview", () => {
+    const setup = (exists = true) => {
+      const seen = new Set<string>();
+      setupCollections({ reviews: { findOne: jest.fn().mockResolvedValue(exists ? { _id: new ObjectId() } : null) } });
+      mockCollections.reviewReports = {
+        updateOne: jest.fn(async ({ uid }: any) => {
+          const upsertedCount = seen.has(uid) ? 0 : 1;
+          seen.add(uid);
+          return { upsertedCount };
+        }),
+      };
+    };
+
+    it("counts each person once, and reports without a uid as one person", async () => {
+      setup();
+      const id = new ObjectId();
+      for (const uid of ["a", "a", "b", undefined, undefined]) {
+        expect(await reportReview(id, uid)).toBe(true);
+      }
+      expect(mockCollections.reviews.updateOne).toHaveBeenCalledTimes(3);
+      expect(mockCollections.reviews.updateOne).toHaveBeenCalledWith({ _id: id }, { $inc: { reportCount: 1 } });
+    });
+
+    it("returns false for a review that doesn't exist", async () => {
+      setup(false);
+      expect(await reportReview(new ObjectId(), "a")).toBe(false);
+      expect(mockCollections.reviewReports.updateOne).not.toHaveBeenCalled();
     });
   });
 });

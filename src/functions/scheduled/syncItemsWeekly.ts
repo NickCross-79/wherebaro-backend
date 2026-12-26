@@ -1,7 +1,8 @@
 /**
- * Scheduled: Weekly Item Sync — Wednesday 12:00 PM EDT (16:00 UTC)
+ * Scheduled: Weekly Item Sync — Saturday 16:00 UTC (noon EDT, 11 AM EST)
  *
- * Scrapes the Warframe wiki and syncs item data into the database.
+ * Scrapes the Warframe wiki and syncs item data into the database. Saturday is
+ * during Baro's visit, so new items get their wiki image while he is still here.
  */
 import { app, InvocationContext, Timer } from "@azure/functions";
 import { syncItemsJob } from "../../jobs/syncItems.job";
