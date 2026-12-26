@@ -1,5 +1,6 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { reportReviewJob, ReportReviewPayload } from "../../jobs/reportReview.job";
+import { isObjectIdString } from "../../utils/validation";
 
 export async function reportReview(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -8,14 +9,14 @@ export async function reportReview(request: HttpRequest, context: InvocationCont
         const body = await request.text();
         const payload: ReportReviewPayload = JSON.parse(body);
 
-        if (!payload.review_id) {
+        if (!isObjectIdString(payload.review_id)) {
             return {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
                     "Access-Control-Allow-Origin": "*"
                 },
-                body: JSON.stringify({ error: "Missing required field: review_id" })
+                body: JSON.stringify({ error: "Missing or invalid field: review_id" })
             };
         }
 

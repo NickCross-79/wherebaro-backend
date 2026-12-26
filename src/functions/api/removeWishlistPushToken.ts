@@ -1,5 +1,6 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { removeWishlistPushTokenJob, WishlistPushTokenPayload } from "../../jobs/wishlistPushTokens.job";
+import { isObjectIdString, isOptionalString } from "../../utils/validation";
 
 export async function removeWishlistPushToken(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -8,14 +9,14 @@ export async function removeWishlistPushToken(request: HttpRequest, context: Inv
         const body = await request.text();
         const payload: WishlistPushTokenPayload = JSON.parse(body);
 
-        if (!payload.item_oid) {
+        if (!isObjectIdString(payload.item_oid) || !isOptionalString(payload.pushToken)) {
             return {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
                     "Access-Control-Allow-Origin": "*"
                 },
-                body: JSON.stringify({ error: "Missing required field: item_oid" })
+                body: JSON.stringify({ error: "Missing or invalid fields: item_oid, pushToken" })
             };
         }
 

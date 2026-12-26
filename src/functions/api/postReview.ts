@@ -1,5 +1,6 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { postReviewJob, ReviewPayload } from "../../jobs/postReview.job";
+import { isNonEmptyString, isObjectIdString, isOptionalString } from "../../utils/validation";
 
 export async function postReview(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -10,14 +11,21 @@ export async function postReview(request: HttpRequest, context: InvocationContex
         const reviewPayload: ReviewPayload = JSON.parse(body);
 
         // Validate required fields
-        if (!reviewPayload.item_oid || !reviewPayload.user || !reviewPayload.content || !reviewPayload.date || !reviewPayload.uid) {
+        if (
+            !isObjectIdString(reviewPayload.item_oid) ||
+            !isNonEmptyString(reviewPayload.user) ||
+            !isNonEmptyString(reviewPayload.content) ||
+            !isNonEmptyString(reviewPayload.date) ||
+            !isOptionalString(reviewPayload.time) ||
+            !isNonEmptyString(reviewPayload.uid)
+        ) {
             return {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
                     "Access-Control-Allow-Origin": "*"
                 },
-                body: JSON.stringify({ error: "Missing required fields: item_oid, user, content, date, uid" })
+                body: JSON.stringify({ error: "Missing or invalid fields: item_oid, user, content, date, uid" })
             };
         }
 

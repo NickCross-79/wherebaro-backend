@@ -1,5 +1,6 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { deleteReviewJob, DeleteReviewPayload } from "../../jobs/deleteReview.job";
+import { isNonEmptyString, isObjectIdString } from "../../utils/validation";
 
 export async function deleteReview(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -8,14 +9,14 @@ export async function deleteReview(request: HttpRequest, context: InvocationCont
         const body = await request.text();
         const payload: DeleteReviewPayload = JSON.parse(body);
 
-        if (!payload.review_id || !payload.uid) {
+        if (!isObjectIdString(payload.review_id) || !isNonEmptyString(payload.uid)) {
             return {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
                     "Access-Control-Allow-Origin": "*"
                 },
-                body: JSON.stringify({ error: "Missing required fields: review_id, uid" })
+                body: JSON.stringify({ error: "Missing or invalid fields: review_id, uid" })
             };
         }
 
