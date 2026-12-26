@@ -1,5 +1,9 @@
 /**
- * Scheduled: Baro Departure — Sunday 9:00:10 AM EDT (13:00:10 UTC)
+ * Scheduled: Baro Departure — Sunday 13:00:10, 14:00:10 and 15:00:10 UTC
+ *
+ * Baro leaves at 9 AM US Eastern: 13:00 UTC in summer, 14:00 UTC in winter.
+ * Timers here run on UTC, so one fixed run misses him for half the year. Runs
+ * before he leaves do nothing, and the later ones retry anything that failed.
  *
  * Checks if Baro just departed, updates the DB, and sends
  * a departure notification if he was here this weekend.
@@ -19,6 +23,6 @@ export async function baroDeparture(myTimer: Timer, context: InvocationContext):
 }
 
 app.timer("baroDeparture", {
-    schedule: "10 0 13 * * Sun",
+    schedule: "10 0 13-15 * * Sun",
     handler: baroDeparture,
 });

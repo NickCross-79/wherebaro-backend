@@ -13,6 +13,8 @@ jest.mock("../../services/baroApiService", () => ({
 jest.mock("../../services/currentService", () => ({
   fetchCurrent: jest.fn(),
   upsertCurrent: jest.fn().mockResolvedValue(undefined),
+  claimDepartureNotification: jest.fn().mockResolvedValue(true),
+  releaseDepartureNotification: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock("../../services/notificationService", () => ({
@@ -24,13 +26,20 @@ jest.mock("../../services/voteService", () => ({
 }));
 
 import { fetchBaroData } from "../../services/baroApiService";
-import { fetchCurrent, upsertCurrent } from "../../services/currentService";
+import {
+  fetchCurrent,
+  upsertCurrent,
+  claimDepartureNotification,
+  releaseDepartureNotification,
+} from "../../services/currentService";
 import { sendBaroDepartureNotification } from "../../services/notificationService";
 import { clearAllVotes } from "../../services/voteService";
 
 const mockFetchBaroData = fetchBaroData as jest.Mock;
 const mockFetchCurrent = fetchCurrent as jest.Mock;
 const mockUpsert = upsertCurrent as jest.Mock;
+const mockClaim = claimDepartureNotification as jest.Mock;
+const mockRelease = releaseDepartureNotification as jest.Mock;
 const mockSendDeparture = sendBaroDepartureNotification as jest.Mock;
 const mockClearAllVotes = clearAllVotes as jest.Mock;
 
@@ -95,6 +104,48 @@ describe("baroDeparture.job", () => {
     expect(mockSendDeparture).toHaveBeenCalled();
     expect(mockClearAllVotes).toHaveBeenCalled();
     expect(mockUpsert).not.toHaveBeenCalled();
+  });
+
+  it("does not notify twice for the same visit, but still finishes the update", async () => {
+    mockFetchCurrent.mockResolvedValue(currentDoc(-3600_000));
+    mockFetchBaroData.mockResolvedValue(nextCycleData());
+    mockClaim.mockResolvedValueOnce(false);
+
+    const result = await baroDepartureJob();
+
+    expect(result).toEqual({ updated: true, notificationSent: false });
+    expect(mockSendDeparture).not.toHaveBeenCalled();
+    expect(mockUpsert).toHaveBeenCalled();
+  });
+
+  it("releases the claim when the send fails, so the next run can retry", async () => {
+    const doc = currentDoc(-3600_000);
+    mockFetchCurrent.mockResolvedValue(doc);
+    mockSendDeparture.mockRejectedValueOnce(new Error("push down"));
+
+    await expect(baroDepartureJob()).rejects.toThrow("push down");
+    expect(mockRelease).toHaveBeenCalledWith(doc.expiry);
+  });
+
+  it("cleans up a departure missed long ago without notifying anyone", async () => {
+    mockFetchCurrent.mockResolvedValue(currentDoc(-7 * 86400_000));
+    mockFetchBaroData.mockResolvedValue(nextCycleData());
+
+    const result = await baroDepartureJob();
+
+    expect(result).toEqual({ updated: true, notificationSent: false });
+    expect(mockSendDeparture).not.toHaveBeenCalled();
+    expect(mockClearAllVotes).toHaveBeenCalled();
+  });
+
+  it("still notifies when clearing votes fails", async () => {
+    mockFetchCurrent.mockResolvedValue(currentDoc(-3600_000));
+    mockFetchBaroData.mockResolvedValue(nextCycleData());
+    mockClearAllVotes.mockRejectedValueOnce(new Error("DB error"));
+
+    const result = await baroDepartureJob();
+
+    expect(result.notificationSent).toBe(true);
   });
 
   it("throws when fetchCurrent fails", async () => {

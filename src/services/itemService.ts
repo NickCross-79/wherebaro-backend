@@ -314,9 +314,13 @@ export async function fetchAllItems(): Promise<Item[]> {
         throw new Error("Database collection not initialized");
     }
 
-    const items = await collections.items.find({}).toArray();
+    // Push tokens are about 90% of the collection's size and must never leave the
+    // backend, so leave them in the database rather than loading them to discard.
+    const items = await collections.items
+        .find({}, { projection: { wishlistPushTokens: 0 } })
+        .toArray();
 
-    // Strip sensitive push tokens, ensure buy/skip arrays exist
+    // Strip push tokens again in case one ever gets through, ensure buy/skip arrays exist
     return items.map((item: any) => {
         const { wishlistPushTokens, ...rest } = item;
         return {
