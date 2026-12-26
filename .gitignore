@@ -141,3 +141,6 @@ vite.config.ts.timestamp-*
 # Extra
 local.settings.json
 *.pem
+
+# Backups written by merge-duplicates (contain push tokens)
+merge-backup-*.json

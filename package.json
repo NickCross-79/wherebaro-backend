@@ -8,7 +8,8 @@
     "postinstall": "patch-package && npm run build",
     "start": "func start",
     "test": "jest --forceExit --detectOpenHandles",
-    "watch": "tsc -w"
+    "watch": "tsc -w",
+    "merge-duplicates": "ts-node src/scripts/mergeDuplicateItems.ts"
   },
   "dependencies": {
     "@azure/cosmos": "^4.9.3",

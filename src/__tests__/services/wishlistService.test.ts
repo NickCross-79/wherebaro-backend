@@ -5,6 +5,7 @@ import { ObjectId } from "mongodb";
 import {
   addWishlistPushToken,
   removeWishlistPushToken,
+  bulkSyncWishlistPushToken,
   replaceWishlistPushToken,
   pruneWishlistPushToken,
   getWishlistMatchesForCurrentInventory,
@@ -54,7 +55,7 @@ describe("wishlistService", () => {
 
       expect(result).toBe(true);
       expect(mockCollections.items.updateOne).toHaveBeenCalledWith(
-        { _id: itemId },
+        { $or: [{ _id: itemId }, { mergedIds: itemId }] },
         { $inc: { wishlistCount: 1 }, $addToSet: { wishlistPushTokens: "ExponentPushToken[abc]" } }
       );
     });
@@ -86,7 +87,7 @@ describe("wishlistService", () => {
 
       expect(result).toBe(true);
       expect(mockCollections.items.updateOne).toHaveBeenCalledWith(
-        { _id: itemId },
+        { $or: [{ _id: itemId }, { mergedIds: itemId }] },
         { $inc: { wishlistCount: -1 }, $pull: { wishlistPushTokens: "ExponentPushToken[abc]" } }
       );
     });
@@ -98,6 +99,23 @@ describe("wishlistService", () => {
       });
 
       await expect(removeWishlistPushToken(itemId, "token")).rejects.toThrow(`Item not found: ${itemId}`);
+    });
+  });
+
+  // ── bulkSyncWishlistPushToken ──────────────────────────────────────────────
+
+  describe("bulkSyncWishlistPushToken", () => {
+    it("also reaches items that a listed id was merged into", async () => {
+      const itemIds = [new ObjectId(), new ObjectId()];
+      const updateMany = jest.fn().mockResolvedValue({ modifiedCount: 2 });
+      setupCollections({ items: { updateMany } });
+
+      await expect(bulkSyncWishlistPushToken(itemIds, "token", "remove")).resolves.toBe(2);
+
+      expect(updateMany).toHaveBeenCalledWith(
+        { $or: [{ _id: { $in: itemIds } }, { mergedIds: { $in: itemIds } }] },
+        { $pull: { wishlistPushTokens: "token" } }
+      );
     });
   });
 

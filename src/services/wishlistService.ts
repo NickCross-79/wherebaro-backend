@@ -8,6 +8,17 @@ import { collections, connectToDatabase } from '../db/database.service';
 import { ObjectId } from 'mongodb';
 
 /**
+ * Matches items by id, including ids of duplicates that were merged into them.
+ *
+ * A phone that wishlisted a duplicate keeps using that record's id after the
+ * merge. Without this, removing it from the wishlist would find nothing and the
+ * user would keep getting alerts they can't turn off.
+ */
+function byItemId(id: ObjectId | { $in: ObjectId[] }): any {
+  return { $or: [{ _id: id }, { mergedIds: id }] };
+}
+
+/**
  * Add a push token to an item's wishlistPushTokens array.
  * Uses $addToSet to avoid duplicates.
  * @param itemId - The MongoDB ObjectId of the item
@@ -23,7 +34,7 @@ export async function addWishlistPushToken(itemId: ObjectId, pushToken?: string)
   // Ensure wishlistPushTokens is an array (may be null on older documents)
   if (pushToken) {
     await collections.items.updateOne(
-      { _id: itemId, wishlistPushTokens: null },
+      { ...byItemId(itemId), wishlistPushTokens: null },
       { $set: { wishlistPushTokens: [] } }
     );
   }
@@ -34,7 +45,7 @@ export async function addWishlistPushToken(itemId: ObjectId, pushToken?: string)
   }
 
   const result = await collections.items.updateOne(
-    { _id: itemId },
+    byItemId(itemId),
     updateOps
   );
 
@@ -64,7 +75,7 @@ export async function removeWishlistPushToken(itemId: ObjectId, pushToken?: stri
   }
 
   const result = await collections.items.updateOne(
-    { _id: itemId },
+    byItemId(itemId),
     updateOps
   );
 
@@ -99,7 +110,7 @@ export async function bulkSyncWishlistPushToken(
   // Ensure wishlistPushTokens is an array (may be null on older documents)
   if (action === 'add') {
     await collections.items.updateMany(
-      { _id: { $in: itemIds }, wishlistPushTokens: null },
+      { ...byItemId({ $in: itemIds }), wishlistPushTokens: null },
       { $set: { wishlistPushTokens: [] } }
     );
   }
@@ -109,7 +120,7 @@ export async function bulkSyncWishlistPushToken(
     : { $pull: { wishlistPushTokens: pushToken } };
 
   const result = await collections.items.updateMany(
-    { _id: { $in: itemIds } },
+    byItemId({ $in: itemIds }),
     updateOp as any
   );
 
